@@ -1,7 +1,6 @@
 <script lang="ts">
 	import TriangleAlert from 'lucide-svelte/icons/triangle-alert';
 	import WifiOff from 'lucide-svelte/icons/wifi-off';
-	import ChevronDown from 'lucide-svelte/icons/chevron-down';
 	import Check from 'lucide-svelte/icons/check';
 	import X from 'lucide-svelte/icons/x';
 	import LoaderCircle from 'lucide-svelte/icons/loader-circle';
@@ -49,7 +48,6 @@
 
 	let expanded = $state(true);
 	let showWhy = $state(false);
-	let showPast = $state(false);
 	let view = $state<'plain' | 'code'>('plain');
 
 	const minutes = $derived(
@@ -322,15 +320,13 @@
 							situation={situation}
 						/>
 					{/each}
+					<!-- the blocks that are over are already in the list above, so this says how they went. It used
+					     to be a button that flipped a chevron and nothing else, left behind when the list stopped
+					     hiding them -->
 					{#if past.length > 0}
-						<button
-							type="button"
-							class="w-full flex items-center justify-center gap-1.5 text-xs font-black uppercase tracking-widest text-ink/45 hover:text-ink cursor-pointer"
-							onclick={() => (showPast = !showPast)}
-						>
-							earlier today ({past.length}, {doneCount} done)
-							<ChevronDown class="w-3.5 h-3.5 transition-transform {showPast ? 'rotate-180' : ''}" />
-						</button>
+						<p class="text-center text-xs font-black uppercase tracking-widest text-ink/45">
+							earlier today: {doneCount} of {past.length} done
+						</p>
 					{/if}
 				{:else}
 					<div class="card !rounded-2xl p-4 font-mono text-[13px] leading-relaxed overflow-x-auto">
