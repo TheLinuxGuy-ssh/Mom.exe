@@ -28,7 +28,7 @@ import { runNudges, sendTest, type Deps } from './run.ts';
  *
  * Deploy (apply migrations up to 0007 first):
  *   npm run sync-edge
- *   npx tsx scripts/gen-vapid.ts                      (once; prints the keys and the commands below)
+ *   npm run gen-vapid                                 (once; prints the keys and the commands below)
  *   supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:you@example.com
  *   supabase secrets set NUDGE_SECRET=$(openssl rand -hex 24)
  *   supabase functions deploy nudge --no-verify-jwt

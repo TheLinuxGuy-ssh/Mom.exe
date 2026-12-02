@@ -5,6 +5,7 @@
 
 import { build, files, version } from '$service-worker';
 import { APP_SHELL, CACHE_PREFIX, cacheName, handlingFor, precacheList } from '$lib/pwa/precache';
+import { notificationFromPush, safeTarget } from '$lib/pwa/push-payload';
 
 /**
  * What this does and why it is this small is written up in `$lib/pwa/precache.ts`. In short: it
@@ -66,13 +67,24 @@ sw.addEventListener('fetch', (event) => {
 });
 
 /**
+ * A push from the server: mom speaking first while the app is closed (`supabase/functions/nudge`).
+ * It always shows something, because a browser holds a site to that and takes the permission away
+ * from one that does not, so a message that arrives empty or damaged still becomes her plain line.
+ * What is made of the payload, and why, is in `$lib/pwa/push-payload.ts`.
+ */
+sw.addEventListener('push', (event) => {
+	const { title, options } = notificationFromPush(event.data, sw.location.origin);
+	event.waitUntil(sw.registration.showNotification(title, options));
+});
+
+/**
  * A tap on a notification brings the app to the front, on the page the notification was about.
  * Focus an open window if there is one, so it does not pile up tabs, and open one if there is not.
+ * Where it goes is always a page of this app, whatever the notification carried (`safeTarget`).
  */
 sw.addEventListener('notificationclick', (event) => {
 	event.notification.close();
-	const data = event.notification.data as { url?: string } | null;
-	const target = new URL(data?.url ?? '/dashboard', sw.location.origin).href;
+	const target = safeTarget(event.notification.data, sw.location.origin);
 
 	event.waitUntil(
 		(async () => {
