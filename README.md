@@ -52,6 +52,7 @@ The last line of that is deliberate. The whole reason to build this is to keep s
 ## Features
 
 - **A one-tap demo.** `/demo` lets a stranger pick a made-up week (the night owl, exam week, nine to five, the ghost) and land on a populated dashboard with no email. Hosted, it is an anonymous Supabase account talking to the real model under tighter caps; without Supabase it runs entirely in the browser.
+- **A day on screen while she thinks.** The model takes 9 to 35 seconds, so the dashboard draws a labelled first sketch from the code planner straight away and swaps her plan in when it lands. The sketch is never saved and cannot be marked done.
 - **Plans from free text.** Type "couldn't hydrate at 9:30, friends were in" and the remaining day is rescheduled from the current moment, with the missed need folded into a later block.
 - **One input, two intents.** Chatting and planning share the same box. The model classifies the message, and a request to rework the day hands off to the planner automatically.
 - **Memory across weeks.** The last 20 messages are resent verbatim, older history is compressed into weekly digests, so the request stays bounded as the log grows.
@@ -383,6 +384,23 @@ Three things came out of measuring that:
 
 **Streaming was considered and rejected.** The reply is a single JSON envelope, so there is nothing to
 render until it is complete; streaming would change nothing a user can see.
+
+**The wait is covered, not removed.** Hosted, a note takes 9 to 35 seconds end to end, and for that whole
+time the dashboard used to show a skeleton, or an existing plan dimmed to a fifth of its opacity. It now
+draws a **sketch**: the same deterministic planner the fallback uses (`templatePlan`), run over what the
+app already knows plus whatever the note says that code can read unaided (a deadline, a skipped meal), so
+it appears in about a millisecond. It is labelled in her voice, counts the seconds, and is replaced by the
+model's plan with a short fade. Four rules keep it honest:
+
+- It is never saved. It does not reach storage, the history, or her context next time.
+- It cannot be marked done or skipped, so no follow-up can point at a plan that was never real.
+- It carries no flags. The planner raises "worth talking to someone" from patterns in the data, and a
+  placeholder is the wrong thing to say that with. The plan she writes after reading the note is.
+- Its `model_id` is `sketch`, not `template`. The banner "planned in code, the model was unreachable" is
+  true of a fallback and false of a sketch, so it must not appear on one.
+
+When a plan for today already exists it stays on screen and readable under a "mom is rearranging the rest
+of your day" chip. If the model fails, the sketch goes away and the usual fallback applies.
 
 Turn on `VITE_LLM_TIMING=true` to see all of this yourself: it logs elapsed ms, `prompt_tokens` and
 `cached_tokens` per call. The `cached_tokens` figure is how you confirm a provider is actually caching

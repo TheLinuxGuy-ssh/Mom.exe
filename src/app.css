@@ -384,6 +384,23 @@ mark.hl.hl-pink {
 	animation: shake 0.3s ease-in-out 2;
 }
 
+/* The plan arriving over its sketch: a short fade so the swap reads as an update, not a flicker.
+   The reduced-motion rule below switches it off with every other animation. */
+@keyframes plan-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.plan-in {
+	animation: plan-in 0.3s ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,

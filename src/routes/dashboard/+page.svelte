@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import History from 'lucide-svelte/icons/history';
 	import Settings from 'lucide-svelte/icons/settings';
 	import LogOut from 'lucide-svelte/icons/log-out';
@@ -21,6 +21,7 @@
 	} from '$lib/engine/extract';
 	import { scrubText } from '$lib/engine/scrub';
 	import { daysAgoLocalDate, localDateInTz } from '$lib/engine/time';
+	import { sketchFor, sketchIsStale } from '$lib/engine/sketch';
 import {
 	DIGEST_BATCH,
 	DIGEST_WEEKS,
@@ -49,6 +50,12 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 	let profile = $state<Profile | null>(null);
 	let checkins = $state<Checkin[]>([]);
 	let plan = $state<Plan | null>(null);
+	/**
+	 * A draft of today, drawn in code, shown only while there is no real plan. Never saved, and it
+	 * lives apart from `plan` on purpose, so nothing that reads or writes the plan (marks, replans,
+	 * the context sent to the model) can ever mistake it for one. See `engine/sketch.ts`.
+	 */
+	let sketch = $state<Plan | null>(null);
 	let marks = $state<Record<string, 'yes' | 'no'>>({});
 	let messages = $state<Message[]>([]);
 	/**
@@ -124,6 +131,17 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		return () => clearInterval(timer);
 	});
 
+	// A sketch with nothing in flight is built from "now", so a tab left open for an hour would show
+	// a day that started an hour ago. Remade when it gets old. Untracked, because the write below
+	// must not feed back into the effect that decided to make it.
+	$effect(() => {
+		void now;
+		untrack(() => {
+			if (busy || plan || !sketch || !sketchIsStale(sketch, now)) return;
+			settleSketch();
+		});
+	});
+
 	onMount(async () => {
 		if (!session) {
 			goto('/login');
@@ -164,7 +182,19 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 			.catch(() => []);
 		plan = await storage.getActivePlan(session.userId, todayStr).catch(() => null);
 		if (plan) await loadMarks(plan.id);
+		// before the messages are read, which are slower and nothing to do with it: there should be
+		// no frame in which there is neither a plan nor a draft of one
+		settleSketch();
 		messages = await storage.listMessages(session.userId, 200).catch(() => []);
+	}
+
+	/**
+	 * Keeps the sketch honest. None once a real plan exists; otherwise a draft of today from what is
+	 * already loaded, which is what the dashboard shows instead of an empty state. Called wherever
+	 * the answer to "is there a plan?" may have changed.
+	 */
+	function settleSketch(): void {
+		sketch = plan || !profile ? null : sketchFor({ profile, checkins, now: new Date() });
 	}
 
 	async function loadMarks(planId: string): Promise<void> {
@@ -227,6 +257,10 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		fromHandoff = false
 	): Promise<boolean> {
 		if (!session || !profile) return false;
+		// A draft of the day goes on screen now, before any storage read or model call, built in code
+		// from what the note already says. The model's plan replaces it when it lands. Only when there
+		// is no plan: an existing one stays readable instead, with a chip saying it is being redone.
+		if (!plan) sketch = sketchFor({ profile, checkins, note, quick, removedKeys, now: new Date() });
 		try {
 			const storage = getStorage();
 			const tz = profile.timezone;
@@ -402,6 +436,11 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		} catch (e) {
 			toast(e instanceof Error ? e.message : 'could not reach mom, try again', 'warn');
 			return false;
+		} finally {
+			// whichever way it ended: no sketch once a plan exists, and back to the idle draft when
+			// there is still none (a chat answer, or a failure), so the note-aware draft does not
+			// linger under a label that says it came from setup answers alone
+			settleSketch();
 		}
 	}
 
@@ -638,13 +677,21 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 				</div>
 			{/if}
 
-			{#if busy && !plan}
+			{#if plan}
+				<div class="plan-in">
+					<Timeline {plan} {now} tz={profile.timezone} {marks} {busy} {waited} onmark={markBlock} situation={situOf(profile.situation)} />
+				</div>
+			{:else if sketch}
+				<!-- a draft of the day, drawn in code, so there is something to read while the model works.
+				     it has no marks to give and is never saved; the real plan replaces it (engine/sketch.ts) -->
+				<div class="plan-in">
+					<Timeline plan={sketch} {now} tz={profile.timezone} marks={{}} {busy} {waited} onmark={markBlock} situation={situOf(profile.situation)} />
+				</div>
+			{:else if busy}
 				<PlanSkeleton
 					counter={waited}
 					note="open-weight models think for 10-25s before answering. if it takes too long, i plan in code instead and you still get a real plan."
 				/>
-			{:else if plan}
-				<Timeline {plan} {now} tz={profile.timezone} {marks} busy={busy} onmark={markBlock} situation={situOf(profile.situation)} />
 			{:else}
 				<div class="grid place-items-center gap-4 py-8 text-center">
 					<Mascot size={220} labels={false} />
@@ -669,7 +716,7 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 			</div>
 
 		<aside class="hidden xl:block space-y-5">
-			<DayShape blocks={plan?.output.blocks ?? []} />
+			<DayShape blocks={(plan ?? sketch)?.output.blocks ?? []} />
 		</aside>
 	</div>
 
