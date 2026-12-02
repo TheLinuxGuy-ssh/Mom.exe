@@ -25,6 +25,14 @@
 	import { sketchFor, sketchIsStale } from '$lib/engine/sketch';
 	import { marksFromFollowups } from '$lib/engine/marks';
 	import { homeFacts } from '$lib/engine/home-text';
+	import {
+		buildWeeklyNote,
+		knownDaysInWeek,
+		noNoteMessage,
+		weeklyDue,
+		type WeeklyNote as WeeklyNoteData
+	} from '$lib/engine/weekly';
+	import { dismissWeek, loadWeekly } from '$lib/prefs';
 import {
 	DIGEST_BATCH,
 	DIGEST_WEEKS,
@@ -41,6 +49,7 @@ import MealsWidget from '$lib/components/MealsWidget.svelte';
 import DayShape from '$lib/components/DayShape.svelte';
 import CatVisit from '$lib/components/CatVisit.svelte';
 	import HomeTextDialog from '$lib/components/HomeTextDialog.svelte';
+	import WeeklyNote from '$lib/components/WeeklyNote.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import Timeline from '$lib/components/Timeline.svelte';
 	import SleepStrip from '$lib/components/SleepStrip.svelte';
@@ -74,6 +83,12 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 	let chatOpen = $state(false);
 	/** the text-home dialog: from the header, a social block, the cat, or a link to /dashboard?home=1 */
 	let homeOpen = $state(false);
+	/**
+	 * The Sunday note, when there is one to show: up to two good things from the week, each with how
+	 * many days it is about. Read only on a Sunday it has not been put away, or when asked for by name
+	 * with /dashboard?week=1. See `engine/weekly.ts` for what it will and will not say.
+	 */
+	let weekly = $state<WeeklyNoteData | null>(null);
 	/** signing out is easy to do by accident from a row of small icon buttons */
 	let askSignOut = $state(false);
 	let now = $state(new Date());
@@ -129,7 +144,8 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		if (day === lastDay) return;
 		lastDay = day;
 		sessionId = newVisitId();
-		void refresh();
+		// a Sunday may have just begun, or just ended, with the page still open
+		void refresh().then(() => readWeekly());
 	});
 
 	$effect(() => {
@@ -172,7 +188,8 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 			}
 			profile = p;
 			await refresh();
-			openHomeFromLink();
+			const preview = openFromLink();
+			await readWeekly(preview);
 		} finally {
 			// loading is cleared whatever happens above. one rejected read used to leave the page on
 			// its skeleton forever, which looks exactly like the app is still thinking
@@ -182,13 +199,51 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 
 	/**
 	 * `/dashboard?home=1` opens the text-home dialog, which is what a link to it from anywhere else (a
-	 * nudge, a message, a bookmark) points at. The parameter is dropped once it has done its job, so a
-	 * reload does not open it again.
+	 * nudge, a message, a bookmark) points at, and `/dashboard?week=1` asks for this week's note on any
+	 * day, which is what settings links to. The parameters are dropped once they have done their job, so
+	 * a reload does not do it again. Returns whether this week's note was asked for.
 	 */
-	function openHomeFromLink(): void {
-		if (new URLSearchParams(window.location.search).get('home') !== '1') return;
-		homeOpen = true;
+	function openFromLink(): boolean {
+		const params = new URLSearchParams(window.location.search);
+		const home = params.get('home') === '1';
+		const week = params.get('week') === '1';
+		if (!home && !week) return false;
+		if (home) homeOpen = true;
 		void goto('/dashboard', { replaceState: true, noScroll: true, keepFocus: true });
+		return week;
+	}
+
+	/**
+	 * Looks for this week's note. The two extra reads it needs (which wind-downs were marked) happen
+	 * only when the note is due, so an ordinary day costs nothing, and nothing that goes wrong in here
+	 * can take the dashboard with it: a note is a nicety, not a dependency.
+	 */
+	async function readWeekly(preview = false): Promise<void> {
+		weekly = null;
+		if (!session || !profile) return;
+		const tz = profile.timezone;
+		const todayStr = localDateInTz(tz);
+		const saved = loadWeekly();
+		if (!weeklyDue({ today: todayStr, on: saved.on, dismissed: saved.dismissed, preview })) return;
+		try {
+			const storage = getStorage();
+			const userId = session.userId;
+			const followups = await storage
+				.listPlans(userId, 14)
+				.then((plans) => storage.listFollowups(userId, plans.map((p) => p.id)))
+				.catch(() => []);
+			weekly = buildWeeklyNote(checkins, followups, tz, todayStr);
+		} catch (err) {
+			console.error(err);
+			weekly = null;
+		}
+		// asked for by name, so silence would look like a broken link. Neither answer is a verdict
+		if (preview && !weekly) toast(noNoteMessage(knownDaysInWeek(checkins, todayStr)));
+	}
+
+	function putWeeklyAway(): void {
+		if (weekly) dismissWeek(weekly.week);
+		weekly = null;
 	}
 
 	/**
@@ -711,6 +766,10 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 					>
 				</div>
 			</header>
+
+			{#if weekly}
+				<WeeklyNote note={weekly} ondismiss={putWeeklyAway} />
+			{/if}
 
 			<Composer busy={busy} onsubmit={submitNote} />
 

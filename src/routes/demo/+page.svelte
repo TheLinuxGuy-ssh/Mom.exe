@@ -66,7 +66,7 @@
 			{#each DEMO_PERSONAS as p, i (p.key)}
 				<button
 					type="button"
-					class="btn !rounded-2xl p-5 text-left flex flex-col gap-2 {i === 0 ? '!bg-lime' : ''}"
+					class="btn !rounded-2xl p-5 text-left flex flex-col gap-2 {i === 0 ? '!bg-lime' : ''} {DEMO_PERSONAS.length % 2 === 1 && i === DEMO_PERSONAS.length - 1 ? 'sm:col-span-2' : ''}"
 					disabled={starting !== null}
 					aria-busy={starting === p.key}
 					onclick={() => void pick(p.key)}

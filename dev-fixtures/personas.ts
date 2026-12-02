@@ -153,6 +153,32 @@ export const PERSONAS: { key: string; label: string; build: (tz: string) => { pr
 				} satisfies CheckinInput;
 			})
 		})
+	},
+	{
+		// a week with good news in it, so the Sunday note has something true to say. Every other persona is
+		// about what is going wrong, which is what she is for, and none of them would ever be given a note:
+		// nights climbing from six to eight hours, bedtime creeping earlier, and a breakfast missed on one day
+		// of the six she was told about.
+		key: 'steadier',
+		label: 'Getting steadier (10 days)',
+		build: (tz) => ({
+			profile: baseProfile({ chronotype: 'neutral', roommates: 'shared_quiet', caffeine: 'low' }),
+			checkins: Array.from({ length: 10 }, (_, i) => {
+				const ago = 10 - i;
+				return {
+					local_date: dateAgo(tz, ago),
+					quick: i < 3 ? 'okay' : 'great',
+					sleep_hours: Math.round((6.2 + i * 0.22) * 10) / 10,
+					// twelve minutes earlier each night, from ten to one to just after eleven
+					slept_at: minToHHMM((50 - i * 12 + 1440) % 1440),
+					woke_at: '07:10',
+					meals: { b: i !== 6, l: true, s: null, d: true },
+					mood: i < 3 ? 3 : 4,
+					notes: i % 2 === 0 ? 'slept properly for once' : 'walked to the library after dinner',
+					source: 'note'
+				} satisfies CheckinInput;
+			})
+		})
 	}
 ];
 

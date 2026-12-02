@@ -51,11 +51,12 @@ The last line of that is deliberate. The whole reason to build this is to keep s
 
 ## Features
 
-- **A one-tap demo.** `/demo` lets a stranger pick a made-up week (the night owl, exam week, nine to five, the ghost) and land on a populated dashboard with no email. Hosted, it is an anonymous Supabase account talking to the real model under tighter caps; without Supabase it runs entirely in the browser.
+- **A one-tap demo.** `/demo` lets a stranger pick a made-up week (the night owl, exam week, nine to five, the ghost, and a week that is getting steadier) and land on a populated dashboard with no email. Hosted, it is an anonymous Supabase account talking to the real model under tighter caps; without Supabase it runs entirely in the browser.
 - **A day on screen while she thinks.** The model takes 9 to 35 seconds, so the dashboard draws a labelled first sketch from the code planner straight away and swaps her plan in when it lands. The sketch is never saved and cannot be marked done.
 - **Installable.** Add it to a home screen and it opens like an app, with no signal too: the shell is cached, and in local mode everything works offline. Hosted, your data and the model still need the network, and she falls back to the code planner when they are not there.
 - **She speaks first, only if you ask.** Two kinds of nudge, both off until you switch them on in settings: a few words before a food window shuts, and one when it is time to wind down. Never about a meal you have already told her about, never while you are meant to be asleep, never more than five a day, and every line is a fixed one in her voice held to the same no-scorekeeping filter as her replies. With background push on she can reach you with the app closed. See [Install it, and let her nudge you](#install-it-and-let-her-nudge-you) and [Background push](#background-push-for-a-closed-app).
 - **A first line to send home.** The cat keeps saying "call your mum", and the hard part is the first sentence, so a small dialog writes it: pick who it is for (mum, dad, both of them, a sibling, a grandparent, someone back home) and English or Hinglish, and a ready-made line is there at once. The model's version replaces it a few seconds later, only if you have not started typing. It leaves through WhatsApp, SMS, the share sheet or copy, and nothing about who it goes to is kept. See [Text home](#text-home-a-first-line-to-send).
+- **A Sunday note about what went well.** On Sundays, up to two good things from the week, each with how many days it is about ("6 of the 6 nights i know about, you slept 7 hours or more"). Strengths only: never a gap, a streak or a score, and nothing at all when fewer than four days are known or the week gave her nothing to be glad about. It can be put away, and switched off in settings. See [The Sunday note](#the-sunday-note).
 - **Plans from free text.** Type "couldn't hydrate at 9:30, friends were in" and the remaining day is rescheduled from the current moment, with the missed need folded into a later block.
 - **One input, two intents.** Chatting and planning share the same box. The model classifies the message, and a request to rework the day hands off to the planner automatically.
 - **Memory across weeks.** The last 20 messages are resent verbatim, older history is compressed into weekly digests, so the request stays bounded as the log grows.
@@ -275,6 +276,24 @@ The cat's "call your mum" is easy to agree with and hard to do, because the firs
 
 **Deploy.** Run `0008_draft_kind.sql`, then `npm run sync-edge` and `supabase functions deploy plan`. Skip any of it and the dialog still works with ready-made lines: a local copy with no account never calls the model, and before `0008` a draft request answers 503 and the caption says mom could not be reached. A draft is one model call and counts against the same caps as a note, recorded as `kind = 'draft'` in `usage_events`.
 
+## The Sunday note
+
+On a Sunday the dashboard can carry one yellow note with up to two good things from your week, each with how many days it is about:
+
+> 6 of the 6 nights i know about, you slept 7 hours or more. i noticed.
+> you ate everything you told me about on 5 of the 6 days i know about. i am pleased.
+
+It is the one place the app looks back over a week, and looking back is where a wellness app turns into a report card in a friendly font: a tally of what you did, set against what you were meant to do. So the rules are narrower than "be positive", and each one is tested in `src/lib/engine/weekly.test.ts`, which also runs 600 generated weeks through them.
+
+- **Strengths only.** A line exists only when the week gave her something to be glad about: nights of seven hours or more on most of the nights she was told about, a longest night that beat the week before's, days on which every meal she was told about happened, wind-downs you marked done, bedtime creeping earlier. Nothing about a night that was short or a meal that did not happen, and when nothing qualifies there is no note at all, not a note about the rest.
+- **The count is in the line.** "5 of the 6 days i know about" says what she was told and does not pretend to know the days she was not. A day you did not tell her about is never counted as a bad one.
+- **No streak, no score, no target, nobody to compare with.** The only comparison is with your own week before, and only when it went the right way. Every line has to come through the scorekeeping rewrite and the prose check unchanged, and the tests hold each one against a list of words that have no place in it (streak, score, goal, target, missed, should, but, not, and the like).
+- **At most two lines, about different parts of the week.** Two lines about sleep would say one thing twice.
+- **Quiet when thin.** Under four days of check ins there is nothing to read, so nothing is said.
+- **Fixed words, no model.** The lines come from a small pool in her voice, picked by the week, so the same week reads the same on every reload. Nothing is sent anywhere: it is worked out in the page from the check ins and marks the account already holds.
+
+It shows on Sundays, can be put away for that week, and can be switched off in settings, where it is the one choice that starts on, because it only ever sits on the dashboard and never reaches out. "show me this week's" in settings, or `/dashboard?week=1`, asks for it on any day, which is how to see it in a demo: the "getting steadier" persona is a week with good news in it, and the other four have none, so they are given no note. Asked for by name and with nothing to show, it says so without passing a verdict. Whether it is on, and which Sunday's was put away, are kept on the device under `momexe:weekly`.
+
 ## Model choice, and what was ruled out
 
 This runs `openai/gpt-oss-20b` on NVIDIA NIM, and that was a decision rather than a default. The
@@ -377,7 +396,7 @@ Four decisions worth knowing:
 ```bash
 src/
 ├── lib/
-│   ├── engine/       # pure logic: context, memory, shape, stats, time, scrub, nudges, home-text
+│   ├── engine/       # pure logic: context, memory, shape, stats, time, scrub, nudges, home-text, weekly
 │   ├── llm/          # prompt, schema, parser, normalize, client, template fallback, text-home drafts
 │   ├── nudges/       # the scheduler that speaks first, and its browser glue
 │   ├── pwa/          # install prompt, the service worker's caching rules, and push
@@ -629,6 +648,7 @@ Link previews read tags from `src/app.html` and never run JavaScript, so the Ope
 - [x] Installable app, with in-app nudges before a meal window shuts and at wind-down
 - [x] Push notifications while the app is closed (opt in, needs the setup above)
 - [x] A first line to send home, in English or Hinglish, with nothing about the recipient kept
+- [x] A Sunday note with the good things from the week, and nothing else
 - [ ] Export conversations as JSON
 - [ ] Weekly digest view in the history tab
 - [ ] Decide whether local inference comes back, and if so where it lives
