@@ -51,6 +51,7 @@ The last line of that is deliberate. The whole reason to build this is to keep s
 
 ## Features
 
+- **A one-tap demo.** `/demo` lets a stranger pick a made-up week (the night owl, exam week, nine to five, the ghost) and land on a populated dashboard with no email. Hosted, it is an anonymous Supabase account talking to the real model under tighter caps; without Supabase it runs entirely in the browser.
 - **Plans from free text.** Type "couldn't hydrate at 9:30, friends were in" and the remaining day is rescheduled from the current moment, with the missed need folded into a later block.
 - **One input, two intents.** Chatting and planning share the same box. The model classifies the message, and a request to rework the day hands off to the planner automatically.
 - **Memory across weeks.** The last 20 messages are resent verbatim, older history is compressed into weekly digests, so the request stays bounded as the log grows.
@@ -90,6 +91,9 @@ The app serves at `http://localhost:5173` and works with no configuration at all
 | `NIM_API_KEY` | string | none | NVIDIA key for the dev scripts (`eval`, `test:student`, `check-model`), so testing does not spend the production budget. When both keys are set the scripts use this one. |
 | `USAGE_LIMIT_HOUR` | string | `60` | Edge function secret. Model calls per account per hour. One note is two to three calls. |
 | `USAGE_LIMIT_DAY` | string | `300` | Edge function secret. Model calls per account per day. |
+| `USAGE_LIMIT_ANON_HOUR` | string | `20` | Edge function secret. The hourly cap for an anonymous demo account. |
+| `USAGE_LIMIT_ANON_DAY` | string | `40` | Edge function secret. The daily cap for an anonymous demo account. |
+| `USAGE_LIMIT_ANON_GLOBAL_DAY` | string | `600` | Edge function secret. Model calls per day across every demo account together. This is the cap that bounds the bill. |
 | `USAGE_METERING` | string | on | Edge function secret. `off` skips metering, for a private deployment. |
 | `MODEL_BASE_URL` | string | inferred | Provider endpoint. Usually unnecessary: a `gsk_` key means Groq, `nvapi-` means NIM. |
 | `VITE_LLM_TIMING` | string | off | `true` prints elapsed ms, `prompt_tokens` and `cached_tokens` per model call. |
@@ -163,11 +167,11 @@ supabase functions deploy plan
 
 **What the edge function enforces.** It is the only thing between a signed-in account and your provider quota, so it does more than forward a request. In order, each gate runs before any provider token is spent:
 
-1. **Signed-in user.** The Supabase JWT is verified against `/auth/v1/user`.
+1. **Signed-in user.** The Supabase JWT is verified against `/auth/v1/user`, and the same answer says whether the account is an anonymous demo account (`is_anonymous`), which gets smaller caps at step 5.
 2. **Payload shape.** A zod schema with hard caps on size, message count and `max_tokens`.
 3. **System prompt pinned.** The system messages must match, byte for byte, one of the prompts the app sends (generated into `_shared/prompt.ts`). A caller can reach the model as Mom.exe and never with a prompt of their own, which closes the "free general-purpose model on your key" hole.
 4. **Triage.** Injection attempts, probes about her construction and off-domain asks get an in-character canned line at no cost. They are logged to `abuse_events` as a hash of the first words, never as text.
-5. **Metering.** Each model call is written to `usage_events` before the provider is called. Past 60 calls an hour or 300 a day the function answers `429` with a line in her voice. Both limits are secrets (`USAGE_LIMIT_HOUR`, `USAGE_LIMIT_DAY`). If metering cannot count, it fails closed with `503` rather than running unmetered.
+5. **Metering.** Each model call is written to `usage_events` before the provider is called. Past 60 calls an hour or 300 a day the function answers `429` with a line in her voice. Both limits are secrets (`USAGE_LIMIT_HOUR`, `USAGE_LIMIT_DAY`). A demo account gets 20 an hour and 40 a day, and every demo account together shares 600 a day, because anyone can mint a new anonymous account and a per-account cap alone does not bound the bill. If metering cannot count, it fails closed with `503` rather than running unmetered.
 6. **Her reply.** The `advice` field is checked for leaked instructions, assistant framing and code. A bad reply is swapped for a canned line and logged as `voice_leak`.
 
 The wiring is covered by `src/lib/llm/edge-function.test.ts`, which runs the real handler under Node with `fetch` faked.
@@ -181,8 +185,11 @@ The schema lives in `supabase/migrations/` and is committed, and the files are n
 | `0003_message_sessions.sql` | `session_id` on messages |
 | `0004_profile_situation.sql` | the life situation on the profile |
 | `0005_usage_tables.sql` | `usage_events` and `abuse_events`, which the edge function writes |
+| `0006_anonymous_usage.sql` | `usage_events.anonymous`, which the shared demo ceiling counts |
 
-Apply all five by hand in the Supabase SQL editor, in order. `0001` is idempotent, so it is safe to run on a project that already has those tables; if you are unsure your live schema matches, compare it with `supabase db dump --schema public` first. **Apply `0005` before deploying the function**: metering reads and writes it, and the function refuses to run unmetered. They are committed rather than pushed by the CLI on purpose, because a migration that arrives in your database without you choosing it is not a migration anyone should want.
+Apply all six by hand in the Supabase SQL editor, in order. `0001` is idempotent, so it is safe to run on a project that already has those tables; if you are unsure your live schema matches, compare it with `supabase db dump --schema public` first. **Apply `0005` before deploying the function**: metering reads and writes it, and the function refuses to run unmetered. `0006` is needed only once you turn the demo on; deploying the function ahead of it leaves signed-in users untouched. They are committed rather than pushed by the CLI on purpose, because a migration that arrives in your database without you choosing it is not a migration anyone should want.
+
+**The demo.** `/demo` signs a visitor in anonymously, so it needs one switch: in the Supabase dashboard, Authentication, Sign In / Providers, turn on **Allow anonymous sign-ins**. Then apply `0006` and redeploy `plan`. A demo account is a real auth user flagged `is_anonymous`, which is how the function tells it apart and holds it to the smaller caps. Past a cap the app does not break: a plan request falls back to the in code planner and the banner above the timeline gives her line about why. Demo accounts cannot be signed back into, so they pile up; the commented snippet at the bottom of `0006` deletes the stale ones. For a public deployment also enable CAPTCHA for anonymous sign-ins under Authentication, Attack Protection, so a script cannot mint accounts faster than the ceiling can absorb.
 
 `session_id` gives one chat session per opening of the app, and a new one when the day rolls over, so the chat box starts empty on a new visit and two chats on the same afternoon are two conversations in the history. It does not shorten her memory: the context engine still reads the last 20 messages across every session.
 
@@ -410,9 +417,9 @@ This prints `LIVE`, `EOL`, or `NOPE` per id. As of writing, `openai/gpt-oss-20b`
 
 | Status | Meaning | Fix |
 | --- | --- | --- |
-| `429` | The account used its hourly or daily cap. | Wait, or raise `USAGE_LIMIT_HOUR` / `USAGE_LIMIT_DAY`. |
+| `429` | The account used its hourly or daily cap, or (for a demo account) every demo account together used the shared one. | Wait, or raise `USAGE_LIMIT_HOUR` / `USAGE_LIMIT_DAY` (`USAGE_LIMIT_ANON_*` for demo accounts). |
 | `400 unsupported prompt` | The system prompt the app sent does not match the function's pins. | `npm run sync-edge`, then redeploy the function. |
-| `503 usage metering unavailable` | The function could not read or write `usage_events`. | Apply `0005_usage_tables.sql`. `USAGE_METERING=off` is the escape hatch for a private deployment. |
+| `503 usage metering unavailable` | The function could not read or write `usage_events`. | Apply `0005_usage_tables.sql`, and `0006_anonymous_usage.sql` if the caller is a demo account. `USAGE_METERING=off` is the escape hatch for a private deployment. |
 
 **4. Are you signed in?** Hosted mode is the proxy, and the proxy requires a Supabase user JWT. In browser local mode there is no token, so the proxy correctly refuses.
 

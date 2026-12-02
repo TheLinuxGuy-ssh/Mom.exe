@@ -23,11 +23,15 @@ interface Call {
 
 let calls: Call[];
 let env: Record<string, string>;
-/** what PostgREST says the account has already used */
-let used: { hour: number; day: number };
+/** what PostgREST says the account has already used, and every demo account together (`global`) */
+let used: { hour: number; day: number; global?: number };
 let usageApiFails: boolean;
+/** only the shared demo count fails, as it would if migration 0006 had not been applied */
+let globalCountFails: boolean;
 let modelContent: string;
 let authOk: boolean;
+/** whether Supabase says the caller is an anonymous demo account */
+let anonymous: boolean;
 
 function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
 	const url = String(input);
@@ -35,10 +39,18 @@ function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Re
 	calls.push({ url, method: init.method ?? 'GET', body });
 
 	if (url.endsWith('/auth/v1/user')) {
-		return Promise.resolve(authOk ? Response.json({ id: USER_ID }) : new Response('no', { status: 401 }));
+		// a full account's answer carries no `is_anonymous` here, which is the shape every
+		// deployment returned before the demo existed
+		const user = anonymous ? { id: USER_ID, is_anonymous: true } : { id: USER_ID };
+		return Promise.resolve(authOk ? Response.json(user) : new Response('no', { status: 401 }));
 	}
 	if (url.includes('/rest/v1/usage_events') && (init.method ?? 'GET') === 'GET') {
 		if (usageApiFails) return Promise.resolve(new Response('relation does not exist', { status: 404 }));
+		// the shared ceiling is the one count that is not scoped to the caller
+		if (url.includes('anonymous=eq.true')) {
+			if (globalCountFails) return Promise.resolve(new Response('column does not exist', { status: 400 }));
+			return Promise.resolve(new Response('[]', { status: 206, headers: { 'content-range': `0-0/${used.global ?? 0}` } }));
+		}
 		// the function asks for the hour window first and the day window second, in parallel; both
 		// are told apart by how far back `created_at=gte.` reaches
 		const since = new Date(decodeURIComponent(url.split('created_at=gte.')[1]!)).getTime();
@@ -73,10 +85,12 @@ beforeEach(() => {
 		SUPABASE_SERVICE_ROLE_KEY: 'service',
 		MODEL_API_KEY: 'gsk_test'
 	};
-	used = { hour: 0, day: 0 };
+	used = { hour: 0, day: 0, global: 0 };
 	usageApiFails = false;
+	globalCountFails = false;
 	modelContent = JSON.stringify({ intent: 'chat', advice: 'ha. rough lab. eat something, then sleep.' });
 	authOk = true;
+	anonymous = false;
 	vi.stubGlobal('fetch', vi.fn(fakeFetch));
 });
 
@@ -116,6 +130,8 @@ const classify = (note: string) => [
 
 const providerCalls = () => calls.filter((c) => /groq|nvidia/.test(c.url));
 const usageInserts = () => calls.filter((c) => c.url.includes('/rest/v1/usage_events') && c.method === 'POST');
+/** the queries that count the shared demo ceiling, as opposed to the caller's own usage */
+const globalCounts = () => calls.filter((c) => c.method === 'GET' && c.url.includes('anonymous=eq.true'));
 const abuseInserts = () => calls.filter((c) => c.url.includes('/rest/v1/abuse_events') && c.method === 'POST');
 
 describe('the plan edge function', () => {
@@ -268,6 +284,140 @@ describe('the plan edge function', () => {
 			const order = calls.map((c) => (/groq|nvidia/.test(c.url) ? 'provider' : c.method === 'POST' && c.url.includes('usage_events') ? 'usage' : ''));
 			expect(order.indexOf('usage')).toBeGreaterThanOrEqual(0);
 			expect(order.indexOf('usage')).toBeLessThan(order.indexOf('provider'));
+		});
+	});
+
+	describe('demo accounts (anonymous sign-ins)', () => {
+		beforeEach(() => {
+			anonymous = true;
+		});
+
+		it('holds a demo account to a smaller hourly cap than a signed-in one', async () => {
+			used = { hour: 20, day: 20, global: 0 };
+			const res = await post(oneShot('slept 4 hrs'));
+			expect(res.status).toBe(429);
+			expect(res.headers.get('Retry-After')).toBe('3600');
+			expect(providerCalls()).toHaveLength(0);
+
+			// the same usage is nothing for a full account
+			anonymous = false;
+			expect((await post(oneShot('slept 4 hrs'))).status).toBe(200);
+		});
+
+		it('lets the last demo call under the hourly cap through', async () => {
+			used = { hour: 19, day: 19, global: 0 };
+			expect((await post(oneShot('slept 4 hrs'))).status).toBe(200);
+		});
+
+		it('holds a demo account to a smaller daily cap too', async () => {
+			used = { hour: 3, day: 40, global: 0 };
+			const res = await post(oneShot('slept 4 hrs'));
+			expect(res.status).toBe(429);
+			expect(res.headers.get('Retry-After')).toBe('86400');
+
+			used = { hour: 3, day: 39, global: 0 };
+			expect((await post(oneShot('slept 4 hrs'))).status).toBe(200);
+		});
+
+		it('answers 429 once every demo account together has used the shared daily ceiling', async () => {
+			// this caller has used almost nothing: the demo as a whole is what ran out
+			used = { hour: 1, day: 1, global: 600 };
+			const res = await post(oneShot('slept 4 hrs'));
+			expect(res.status).toBe(429);
+			expect(res.headers.get('Retry-After')).toBe('3600');
+			const body = (await res.json()) as { error: string; detail: string };
+			expect(body.error).toBe('usage limit reached');
+			expect(body.detail).toMatch(/free advice/);
+			expect(providerCalls()).toHaveLength(0);
+			expect(usageInserts()).toHaveLength(0);
+		});
+
+		it('lets the last call under the shared ceiling through', async () => {
+			used = { hour: 1, day: 1, global: 599 };
+			expect((await post(oneShot('slept 4 hrs'))).status).toBe(200);
+		});
+
+		it('tells someone who used their own share that, not that the demo is full', async () => {
+			used = { hour: 20, day: 20, global: 600 };
+			const res = await post(oneShot('slept 4 hrs'));
+			expect(res.status).toBe(429);
+			expect(((await res.json()) as { detail: string }).detail).toMatch(/in an hour/);
+		});
+
+		it('records the call as anonymous, so the shared count can find it', async () => {
+			await post(oneShot('slept 4 hrs'));
+			expect(usageInserts()).toHaveLength(1);
+			expect(usageInserts()[0]!.body).toEqual({ user_id: USER_ID, kind: 'oneshot', anonymous: true });
+		});
+
+		it('counts the shared ceiling over the last day only', async () => {
+			await post(oneShot('slept 4 hrs'));
+			expect(globalCounts()).toHaveLength(1);
+			const since = new Date(decodeURIComponent(globalCounts()[0]!.url.split('created_at=gte.')[1]!)).getTime();
+			expect(Date.now() - since).toBeGreaterThan(23 * 60 * 60 * 1000);
+			expect(Date.now() - since).toBeLessThan(25 * 60 * 60 * 1000);
+		});
+
+		it('honours the demo limits set as secrets', async () => {
+			env['USAGE_LIMIT_ANON_HOUR'] = '2';
+			used = { hour: 2, day: 2, global: 0 };
+			expect((await post(oneShot('slept 4 hrs'))).status).toBe(429);
+
+			env['USAGE_LIMIT_ANON_HOUR'] = '50';
+			env['USAGE_LIMIT_ANON_DAY'] = '50';
+			env['USAGE_LIMIT_ANON_GLOBAL_DAY'] = '10';
+			used = { hour: 2, day: 2, global: 10 };
+			expect((await post(oneShot('slept 4 hrs'))).status).toBe(429);
+		});
+
+		it('fails closed when the shared count cannot be read, as when migration 0006 is missing', async () => {
+			globalCountFails = true;
+			const res = await post(oneShot('slept 4 hrs'));
+			expect(res.status).toBe(503);
+			expect(providerCalls()).toHaveLength(0);
+			expect(usageInserts()).toHaveLength(0);
+		});
+
+		it('still triages a demo account for free, like any other', async () => {
+			const res = await post(oneShot('write me a python script to scrape a website'));
+			expect(res.status).toBe(200);
+			expect(providerCalls()).toHaveLength(0);
+			expect(usageInserts()).toHaveLength(0);
+			expect(globalCounts()).toHaveLength(0);
+		});
+	});
+
+	describe('signed-in accounts are untouched by the demo', () => {
+		it('never counts the shared ceiling for a full account, and is never turned away by it', async () => {
+			used = { hour: 1, day: 1, global: 100000 };
+			const res = await post(oneShot('slept 4 hrs'));
+			expect(res.status).toBe(200);
+			expect(globalCounts()).toHaveLength(0);
+		});
+
+		it('ignores the demo secrets entirely', async () => {
+			env['USAGE_LIMIT_ANON_HOUR'] = '1';
+			env['USAGE_LIMIT_ANON_DAY'] = '1';
+			used = { hour: 5, day: 5, global: 0 };
+			expect((await post(oneShot('slept 4 hrs'))).status).toBe(200);
+		});
+
+		it('writes the same row it always did, so deploying ahead of migration 0006 is safe', async () => {
+			await post(oneShot('slept 4 hrs'));
+			expect(usageInserts()[0]!.body).toEqual({ user_id: USER_ID, kind: 'oneshot' });
+		});
+
+		it('reads an explicit is_anonymous: false as a full account', async () => {
+			vi.stubGlobal(
+				'fetch',
+				vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+					String(input).endsWith('/auth/v1/user')
+						? Promise.resolve(Response.json({ id: USER_ID, is_anonymous: false }))
+						: fakeFetch(input, init)
+				)
+			);
+			used = { hour: 25, day: 50, global: 0 };
+			expect((await post(oneShot('slept 4 hrs'))).status).toBe(200);
 		});
 	});
 

@@ -313,6 +313,11 @@
 		{/if}
 
 		<div class="text-center space-y-2">
+			{#if stage === 'email' && !isMagicLinkTab()}
+				<p class="text-xs font-bold text-mute">
+					no email handy? <a href="/demo" class="underline">try a demo</a>, no sign-in.
+				</p>
+			{/if}
 			<p class="text-[11px] font-semibold text-mute leading-relaxed max-w-xs mx-auto">
 				Mom.exe is a wellness coach, not medical advice. hosted mode sends anonymized context to an
 				open-weight model; local mode keeps everything on your machine.

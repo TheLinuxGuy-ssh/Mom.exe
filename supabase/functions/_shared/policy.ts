@@ -114,9 +114,36 @@ export function replyAdvice(content: string): string | null {
 export interface Limits {
 	perHour: number;
 	perDay: number;
+	/**
+	 * A ceiling across every account of this kind, set only for anonymous demo accounts. Per-account
+	 * caps alone are not enough there: anyone can mint a new anonymous account, so the per-account
+	 * number bounds one visitor and this one bounds the operator's bill.
+	 */
+	globalPerDay?: number;
 }
 
 export const DEFAULT_LIMITS: Limits = { perHour: 60, perDay: 300 };
+
+/** Demo accounts get a taste, not a day's work: enough for a handful of notes and a chat or two. */
+export const DEFAULT_ANON_LIMITS: Required<Limits> = { perHour: 20, perDay: 40, globalPerDay: 600 };
+
+/**
+ * The caps that apply to this caller, read through a getter so the secrets can be changed without a
+ * redeploy and the logic stays testable without Deno.
+ */
+export function limitsFor(isAnonymous: boolean, env: (key: string) => string | undefined): Limits {
+	if (!isAnonymous) {
+		return {
+			perHour: parseLimit(env('USAGE_LIMIT_HOUR'), DEFAULT_LIMITS.perHour),
+			perDay: parseLimit(env('USAGE_LIMIT_DAY'), DEFAULT_LIMITS.perDay)
+		};
+	}
+	return {
+		perHour: parseLimit(env('USAGE_LIMIT_ANON_HOUR'), DEFAULT_ANON_LIMITS.perHour),
+		perDay: parseLimit(env('USAGE_LIMIT_ANON_DAY'), DEFAULT_ANON_LIMITS.perDay),
+		globalPerDay: parseLimit(env('USAGE_LIMIT_ANON_GLOBAL_DAY'), DEFAULT_ANON_LIMITS.globalPerDay)
+	};
+}
 
 /** A positive integer from an env string, or the fallback. A typo must not silently disable a cap. */
 export function parseLimit(raw: string | undefined | null, fallback: number): number {
@@ -125,13 +152,19 @@ export function parseLimit(raw: string | undefined | null, fallback: number): nu
 	return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 
+export type LimitHit = 'hour' | 'day' | 'global';
+
 /**
- * Which window, if any, the account has used up. `used` counts calls already made, so a call is
- * refused once it would be the (limit + 1)th.
+ * Which window, if any, has been used up. `used` counts calls already made, so a call is refused
+ * once it would be the (limit + 1)th. The caller's own windows are checked before the global one,
+ * so a person who has simply used their share is told that, not that the demo is full.
  */
-export function overLimit(used: { hour: number; day: number }, limits: Limits): 'hour' | 'day' | null {
+export function overLimit(used: { hour: number; day: number; global?: number }, limits: Limits): LimitHit | null {
 	if (used.hour >= limits.perHour) return 'hour';
 	if (used.day >= limits.perDay) return 'day';
+	if (limits.globalPerDay !== undefined && used.global !== undefined && used.global >= limits.globalPerDay) {
+		return 'global';
+	}
 	return null;
 }
 

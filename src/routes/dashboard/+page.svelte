@@ -67,6 +67,8 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 	let waited = $state(0);
 
 	const session = getSession();
+	/** a throwaway account from /demo: its history is invented and it cannot be signed back into */
+	const isDemo = session?.demo === true;
 	const today = $derived(profile ? localDateInTz(profile.timezone, now) : '');
 	const todayCheckin = $derived(checkins.find((c) => c.local_date === today) ?? null);
 
@@ -541,7 +543,8 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		}
 	}
 
-	async function signOut(): Promise<void> {
+	/** `to` is where they land afterwards: the demo strip sends people to /demo or /login instead */
+	async function signOut(to = '/'): Promise<void> {
 		askSignOut = false;
 		signingOut = true;
 		try {
@@ -553,7 +556,7 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		} finally {
 			signingOut = false;
 			clearSession();
-			await goto('/');
+			await goto(to);
 		}
 	}
 </script>
@@ -574,6 +577,39 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		</aside>
 
 		<div class="space-y-8 min-w-0">
+			{#if isDemo}
+				<div
+					class="rounded-2xl border-2 border-ink bg-yellow px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+					role="note"
+				>
+					<p class="text-xs font-bold leading-snug">
+						{#if session?.mode === 'supabase'}
+							demo account. the history is made up; what she says back is real.
+						{:else}
+							demo account. the history is made up and stays in this browser.
+						{/if}
+					</p>
+					<div class="flex items-center gap-3 text-xs font-black">
+						<button
+							type="button"
+							class="underline cursor-pointer disabled:opacity-50"
+							disabled={signingOut}
+							onclick={() => void signOut('/demo')}
+						>
+							another persona
+						</button>
+						<button
+							type="button"
+							class="btn !bg-lime !rounded-full px-3 py-1.5"
+							disabled={signingOut}
+							onclick={() => void signOut('/login')}
+						>
+							start for real
+						</button>
+					</div>
+				</div>
+			{/if}
+
 			<header class="flex items-center justify-between gap-3">
 				<div>
 					<p class="font-display text-xl tracking-tight uppercase select-none">Mom.exe</p>
@@ -661,6 +697,11 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		onconfirm={() => void signOut()}
 		oncancel={() => (askSignOut = false)}
 	>
-		Your check-ins and plans will be here when you return.
+		{#if isDemo}
+			This is a demo account, so logging out drops it for good. To keep exploring, pick another
+			persona or start for real from the strip at the top instead.
+		{:else}
+			Your check-ins and plans will be here when you return.
+		{/if}
 	</ConfirmDialog>
 {/if}

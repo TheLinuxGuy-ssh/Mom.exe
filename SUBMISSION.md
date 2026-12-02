@@ -63,7 +63,7 @@ is in the demo because leaving it out would make this read better than the app i
 
 ## Demo
 
-- Live: [momexe.vercel.app](https://momexe.vercel.app)
+- Live: [momexe.vercel.app](https://momexe.vercel.app). Tap **Try a demo, no email** to pick a made-up week and see her plan around it; no sign-up.
 - Code: https://github.com/TheLinuxGuy-ssh/Mom.exe
 
 The code is the more honest demo. Everything below is reproducible from a clean checkout with one

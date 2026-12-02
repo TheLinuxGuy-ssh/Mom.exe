@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+	DEFAULT_ANON_LIMITS,
 	DEFAULT_LIMITS,
 	classifyCall,
 	extractNote,
 	isUuid,
+	limitsFor,
 	overLimit,
 	parseContentRangeTotal,
 	parseLimit,
@@ -139,6 +141,59 @@ describe('limits', () => {
 
 	it('reports the hour first when both are exhausted, since it clears sooner', () => {
 		expect(overLimit({ hour: 99, day: 999 }, DEFAULT_LIMITS)).toBe('hour');
+	});
+
+	describe('demo accounts', () => {
+		const noEnv = () => undefined;
+		const fromMap = (m: Record<string, string>) => (key: string) => m[key];
+
+		it('gives a full account the ordinary caps and no shared ceiling', () => {
+			expect(limitsFor(false, noEnv)).toEqual({ perHour: 60, perDay: 300 });
+			expect(limitsFor(false, noEnv).globalPerDay).toBeUndefined();
+		});
+
+		it('gives a demo account smaller caps and one shared daily ceiling', () => {
+			expect(limitsFor(true, noEnv)).toEqual({ perHour: 20, perDay: 40, globalPerDay: 600 });
+		});
+
+		it('keeps every demo default below the full-account default it replaces', () => {
+			expect(DEFAULT_ANON_LIMITS.perHour).toBeLessThan(DEFAULT_LIMITS.perHour);
+			expect(DEFAULT_ANON_LIMITS.perDay).toBeLessThan(DEFAULT_LIMITS.perDay);
+		});
+
+		it('reads each kind of account from its own secrets and ignores the other kind', () => {
+			const env = fromMap({
+				USAGE_LIMIT_HOUR: '7',
+				USAGE_LIMIT_DAY: '70',
+				USAGE_LIMIT_ANON_HOUR: '3',
+				USAGE_LIMIT_ANON_DAY: '9',
+				USAGE_LIMIT_ANON_GLOBAL_DAY: '123'
+			});
+			expect(limitsFor(false, env)).toEqual({ perHour: 7, perDay: 70 });
+			expect(limitsFor(true, env)).toEqual({ perHour: 3, perDay: 9, globalPerDay: 123 });
+		});
+
+		it('falls back on a mistyped secret instead of switching the cap off', () => {
+			const env = fromMap({ USAGE_LIMIT_ANON_HOUR: 'lots', USAGE_LIMIT_ANON_DAY: '0', USAGE_LIMIT_ANON_GLOBAL_DAY: '-5' });
+			expect(limitsFor(true, env)).toEqual({ ...DEFAULT_ANON_LIMITS });
+		});
+
+		it('refuses at the shared ceiling and not before', () => {
+			const limits = limitsFor(true, noEnv);
+			expect(overLimit({ hour: 0, day: 0, global: 599 }, limits)).toBeNull();
+			expect(overLimit({ hour: 0, day: 0, global: 600 }, limits)).toBe('global');
+		});
+
+		it("reports the caller's own windows before the shared one", () => {
+			const limits = limitsFor(true, noEnv);
+			expect(overLimit({ hour: 20, day: 0, global: 9999 }, limits)).toBe('hour');
+			expect(overLimit({ hour: 0, day: 40, global: 9999 }, limits)).toBe('day');
+		});
+
+		it('has no shared ceiling to hit for a full account, or when no shared count was taken', () => {
+			expect(overLimit({ hour: 0, day: 0, global: 9999 }, limitsFor(false, noEnv))).toBeNull();
+			expect(overLimit({ hour: 0, day: 0 }, limitsFor(true, noEnv))).toBeNull();
+		});
 	});
 
 	it('parseLimit takes a positive integer and falls back on anything else', () => {

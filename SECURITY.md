@@ -21,6 +21,11 @@ Specifically:
   use it as a general-purpose model. It meters every account (hourly and daily caps, `429` past
   them), refuses to run if it cannot meter, and logs misuse as a hash of the note's first words,
   never as text.
+- The one-tap demo uses anonymous Supabase accounts, so it asks for no email and ties nothing to a
+  person. Because anyone can mint another anonymous account, the function holds those accounts to
+  smaller per-account caps and also counts every demo call against one shared daily ceiling, which
+  is what bounds the operator's spend. Demo accounts cannot be signed back into, and the history in
+  them is invented.
 - Export and permanent deletion of everything are both available in Settings. Deletion removes
   profiles, check-ins, plans, messages, and weekly digests.
 
