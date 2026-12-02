@@ -55,6 +55,7 @@ The last line of that is deliberate. The whole reason to build this is to keep s
 - **A day on screen while she thinks.** The model takes 9 to 35 seconds, so the dashboard draws a labelled first sketch from the code planner straight away and swaps her plan in when it lands. The sketch is never saved and cannot be marked done.
 - **Installable.** Add it to a home screen and it opens like an app, with no signal too: the shell is cached, and in local mode everything works offline. Hosted, your data and the model still need the network, and she falls back to the code planner when they are not there.
 - **She speaks first, only if you ask.** Two kinds of nudge, both off until you switch them on in settings: a few words before a food window shuts, and one when it is time to wind down. Never about a meal you have already told her about, never while you are meant to be asleep, never more than five a day, and every line is a fixed one in her voice held to the same no-scorekeeping filter as her replies. With background push on she can reach you with the app closed. See [Install it, and let her nudge you](#install-it-and-let-her-nudge-you) and [Background push](#background-push-for-a-closed-app).
+- **A first line to send home.** The cat keeps saying "call your mum", and the hard part is the first sentence, so a small dialog writes it: pick who it is for (mum, dad, both of them, a sibling, a grandparent, someone back home) and English or Hinglish, and a ready-made line is there at once. The model's version replaces it a few seconds later, only if you have not started typing. It leaves through WhatsApp, SMS, the share sheet or copy, and nothing about who it goes to is kept. See [Text home](#text-home-a-first-line-to-send).
 - **Plans from free text.** Type "couldn't hydrate at 9:30, friends were in" and the remaining day is rescheduled from the current moment, with the missed need folded into a later block.
 - **One input, two intents.** Chatting and planning share the same box. The model classifies the message, and a request to rework the day hands off to the planner automatically.
 - **Memory across weeks.** The last 20 messages are resent verbatim, older history is compressed into weekly digests, so the request stays bounded as the log grows.
@@ -191,8 +192,9 @@ The schema lives in `supabase/migrations/` and is committed, and the files are n
 | `0005_usage_tables.sql` | `usage_events` and `abuse_events`, which the edge function writes |
 | `0006_anonymous_usage.sql` | `usage_events.anonymous`, which the shared demo ceiling counts |
 | `0007_push.sql` | `push_subscriptions`, `nudge_log` and `register_push_subscription`, for [background push](#background-push-for-a-closed-app) |
+| `0008_draft_kind.sql` | lets `usage_events.kind` say `draft`, which is how a [text home](#text-home-a-first-line-to-send) draft is metered |
 
-Apply them by hand in the Supabase SQL editor, in order. `0001` is idempotent, so it is safe to run on a project that already has those tables; if you are unsure your live schema matches, compare it with `supabase db dump --schema public` first. **Apply `0005` before deploying the function**: metering reads and writes it, and the function refuses to run unmetered. `0006` is needed only once you turn the demo on; deploying the function ahead of it leaves signed-in users untouched. `0007` is needed only for background push. They are committed rather than pushed by the CLI on purpose, because a migration that arrives in your database without you choosing it is not a migration anyone should want.
+Apply them by hand in the Supabase SQL editor, in order. `0001` is idempotent, so it is safe to run on a project that already has those tables; if you are unsure your live schema matches, compare it with `supabase db dump --schema public` first. **Apply `0005` before deploying the function**: metering reads and writes it, and the function refuses to run unmetered. `0006` is needed only once you turn the demo on; deploying the function ahead of it leaves signed-in users untouched. `0007` is needed only for background push. `0008` is needed only for the model's drafts in text home, and the function can be deployed ahead of it: until it is applied a draft request answers 503 and the dialog keeps its ready-made line. They are committed rather than pushed by the CLI on purpose, because a migration that arrives in your database without you choosing it is not a migration anyone should want.
 
 **The demo.** `/demo` signs a visitor in anonymously, so it needs one switch: in the Supabase dashboard, Authentication, Sign In / Providers, turn on **Allow anonymous sign-ins**. Then apply `0006` and redeploy `plan`. A demo account is a real auth user flagged `is_anonymous`, which is how the function tells it apart and holds it to the smaller caps. Past a cap the app does not break: a plan request falls back to the in code planner and the banner above the timeline gives her line about why. Demo accounts cannot be signed back into, so they pile up; the commented snippet at the bottom of `0006` deletes the stale ones. For a public deployment also enable CAPTCHA for anonymous sign-ins under Authentication, Attack Protection, so a script cannot mint accounts faster than the ceiling can absorb.
 
@@ -260,6 +262,18 @@ A switch under the nudges in settings, "also when the app is closed", hands a de
 - Push services decide when a message really arrives. A nudge is sent with a ten minute lifetime and dropped after it, never delivered late.
 - Anyone can start a demo account (`/demo`), and a demo account can switch push on for a device, up to ten devices each, like any other. If that worries you, turn on CAPTCHA for anonymous sign-ins and delete stale ones with the snippet in `0006_anonymous_usage.sql`. Deleting an account removes its devices and its send log.
 - Rotating the keys (`npm run gen-vapid` again) moves every device on its own the next time the app opens, and until it does the push services refuse what is sent to it.
+
+## Text home, a first line to send
+
+The cat's "call your mum" is easy to agree with and hard to do, because the first sentence is the hard part. So there is a small dialog that writes it. It opens from the house icon in the header, from the cat's "want me to write the first line?", from the "text home" under a social block in the plan, and from `/dashboard?home=1`, which is the link a reminder can point at.
+
+**Who and how.** Pick who it is for and English or Hinglish. A ready-made line is on screen at once, from a pool of five or more per person and language, each written to be sent as it stands. A few seconds later, if you have not typed anything, the model's version replaces it. "Another one" moves to the next ready-made line and asks again. The box is yours the moment you type in it: a late answer never lands on your words, an answer to a question you have since moved on from is dropped, and a tap on the wrong chip leaves your sentence alone. You can add a line of your own ("my exam went well") and she works it in. One opening asks the model at most six times, after which "another one" carries on with the ready-made lines, which is all it needs.
+
+**Where it goes.** WhatsApp, SMS, the device's share sheet where there is one, or copy. Mom.exe opens your own messaging app with the words already in it and you choose who gets them, so no name or number is typed here and none is kept. The only thing remembered is who it is for and which language, on this device, under `momexe:home-text`.
+
+**What the model is told, and what it is not.** A request is one short pinned prompt and one JSON message with four fields: who, the language, the good news from today's check in (a night of seven hours or more, the meals that happened, feeling okay or great) and your optional line. Nothing about a bad night, a skipped meal or a low day is ever sent, so a text home cannot turn into a report on how you are doing. The edge function accepts nothing else. It compares the prompt byte for byte, checks the message's shape field by field, holds the reply to 600 tokens, and runs your line through the same triage as any note. A reply that talks about its instructions, carries code, or is not a plain text is dropped and the ready-made line stays. The page then runs its own gate on whatever survives: it takes off a lead-in line and surrounding quotation marks, and refuses JSON, lists, options, markdown, a placeholder like `[name]`, a mention of an app or an AI, and anything under 20 or over 280 characters.
+
+**Deploy.** Run `0008_draft_kind.sql`, then `npm run sync-edge` and `supabase functions deploy plan`. Skip any of it and the dialog still works with ready-made lines: a local copy with no account never calls the model, and before `0008` a draft request answers 503 and the caption says mom could not be reached. A draft is one model call and counts against the same caps as a note, recorded as `kind = 'draft'` in `usage_events`.
 
 ## Model choice, and what was ruled out
 
@@ -363,8 +377,8 @@ Four decisions worth knowing:
 ```bash
 src/
 ├── lib/
-│   ├── engine/       # pure logic: context, memory, shape, stats, time, scrub, nudges
-│   ├── llm/          # prompt, schema, parser, normalize, client, template fallback
+│   ├── engine/       # pure logic: context, memory, shape, stats, time, scrub, nudges, home-text
+│   ├── llm/          # prompt, schema, parser, normalize, client, template fallback, text-home drafts
 │   ├── nudges/       # the scheduler that speaks first, and its browser glue
 │   ├── pwa/          # install prompt, the service worker's caching rules, and push
 │   ├── storage/      # Storage interface plus localStorage and Supabase backends
@@ -498,7 +512,7 @@ This prints `LIVE`, `EOL`, or `NOPE` per id. As of writing, `openai/gpt-oss-20b`
 | --- | --- | --- |
 | `429` | The account used its hourly or daily cap, or (for a demo account) every demo account together used the shared one. | Wait, or raise `USAGE_LIMIT_HOUR` / `USAGE_LIMIT_DAY` (`USAGE_LIMIT_ANON_*` for demo accounts). |
 | `400 unsupported prompt` | The system prompt the app sent does not match the function's pins. | `npm run sync-edge`, then redeploy the function. |
-| `503 usage metering unavailable` | The function could not read or write `usage_events`. | Apply `0005_usage_tables.sql`, and `0006_anonymous_usage.sql` if the caller is a demo account. `USAGE_METERING=off` is the escape hatch for a private deployment. |
+| `503 usage metering unavailable` | The function could not read or write `usage_events`. | Apply `0005_usage_tables.sql`, `0006_anonymous_usage.sql` if the caller is a demo account, and `0008_draft_kind.sql` for a text home draft. `USAGE_METERING=off` is the escape hatch for a private deployment. |
 
 **4. Are you signed in?** Hosted mode is the proxy, and the proxy requires a Supabase user JWT. In browser local mode there is no token, so the proxy correctly refuses.
 
@@ -614,6 +628,7 @@ Link previews read tags from `src/app.html` and never run JavaScript, so the Ope
 - [x] Desktop widgets for sleep, meals, and day shape
 - [x] Installable app, with in-app nudges before a meal window shuts and at wind-down
 - [x] Push notifications while the app is closed (opt in, needs the setup above)
+- [x] A first line to send home, in English or Hinglish, with nothing about the recipient kept
 - [ ] Export conversations as JSON
 - [ ] Weekly digest view in the history tab
 - [ ] Decide whether local inference comes back, and if so where it lives
