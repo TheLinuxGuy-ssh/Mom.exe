@@ -259,6 +259,47 @@ describe('not saying it', () => {
 		expect(t.reads()).toBe(0);
 	});
 
+	it('stands down, reading nothing, while the server is saying her nudges', async () => {
+		const t = setup({ standDown: () => true });
+		expect(await t.runtime.tick()).toBeNull();
+		expect(t.reads()).toBe(0);
+		expect(t.delivered).toHaveLength(0);
+		// and does not mark anything as said, so nothing is lost if it takes over again
+		expect(t.ledger.ids.size).toBe(0);
+	});
+
+	it('takes over again as soon as it is not standing down', async () => {
+		let down = true;
+		const t = setup({ standDown: () => down });
+		expect(await t.runtime.tick()).toBeNull();
+		down = false;
+		const said = await t.runtime.tick();
+		expect(said?.id).toBe(`${DATE}:meal:b`);
+		expect(t.delivered).toHaveLength(1);
+	});
+
+	it('asks again on every look, not once for good', async () => {
+		const answers = [false, true, false];
+		const standDown = vi.fn(() => answers.shift() ?? false);
+		const t = setup({ standDown });
+		await t.runtime.tick(); // says the breakfast one
+		await t.runtime.tick(); // stood down
+		expect(standDown).toHaveBeenCalledTimes(2);
+		expect(t.delivered).toHaveLength(1);
+	});
+
+	it('does not ask whether to stand down when nobody is signed in', async () => {
+		const standDown = vi.fn(() => true);
+		const t = setup({ userId: () => null, standDown });
+		await t.runtime.tick();
+		expect(standDown).not.toHaveBeenCalled();
+	});
+
+	it('speaks as usual when nothing says to stand down', async () => {
+		const t = setup({ standDown: () => false });
+		expect((await t.runtime.tick())?.id).toBe(`${DATE}:meal:b`);
+	});
+
 	it('does nothing for an account with no profile yet', async () => {
 		const t = setup({ world: { profile: null } });
 		expect(await t.runtime.tick()).toBeNull();

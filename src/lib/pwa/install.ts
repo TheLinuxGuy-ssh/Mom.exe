@@ -50,12 +50,17 @@ let deferred: BeforeInstallPromptEvent | null = null;
 
 export const installState = writable<{ mode: InstallMode }>({ mode: 'manual' });
 
-function currentMode(): InstallMode {
-	const standalone =
+/** Whether this page is running as an installed app, from the home screen, rather than in a browser tab. */
+export function isStandalone(): boolean {
+	return (
 		(typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) ||
-		(navigator as unknown as { standalone?: boolean }).standalone === true;
+		(navigator as unknown as { standalone?: boolean }).standalone === true
+	);
+}
+
+function currentMode(): InstallMode {
 	return installMode({
-		standalone,
+		standalone: isStandalone(),
 		canPrompt: deferred !== null,
 		userAgent: navigator.userAgent,
 		platform: navigator.platform,

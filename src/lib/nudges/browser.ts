@@ -1,4 +1,5 @@
 import { NUDGE_TEST_LINE, NUDGE_TITLE, type Nudge } from '../engine/nudges';
+import { NOTIFICATION_ICON } from '../pwa/push-payload';
 import { getSession } from '../auth/session';
 import { getStorage } from '../storage';
 import { loadPrefs } from '../prefs';
@@ -54,7 +55,7 @@ export async function showSystemNotification(notice: Notice): Promise<boolean> {
 		body: notice.body,
 		// the same nudge replaces itself instead of stacking up if it is ever shown twice
 		tag: notice.id,
-		icon: '/icons/icon-192.png',
+		icon: NOTIFICATION_ICON,
 		data: { url: notice.url }
 	};
 
@@ -130,9 +131,10 @@ function pageEnv(): TickerEnv {
 /**
  * Starts the scheduler, once, for the life of the page. It reads nothing and says nothing unless
  * somebody is signed in and has switched a kind of nudge on, so starting it for everyone is free.
- * Gives back the way to stop it.
+ * `standDown` says when somebody else is saying this device's nudges (the server, once background
+ * push is on), and the page keeps quiet for as long as it says so. Gives back the way to stop it.
  */
-export function startNudges(): () => void {
+export function startNudges(standDown?: () => boolean): () => void {
 	if (typeof window === 'undefined') return () => undefined;
 	// a second start (hot reload, a layout that mounts twice) must not run two clocks
 	if (runtime) return () => undefined;
@@ -145,6 +147,7 @@ export function startNudges(): () => void {
 		visible: () => document.visibilityState === 'visible',
 		focused: () => document.hasFocus(),
 		canNotify: () => permissionState() === 'granted',
+		standDown,
 		deliver: async (nudge: Nudge, how: Delivery) => {
 			if (how === 'toast') {
 				toast(nudge.body, 'nudge', LONG_TOAST_MS);

@@ -13,9 +13,15 @@ const KEY = 'momexe:prefs';
 
 export interface Prefs {
 	nudges: NudgePrefs;
+	/**
+	 * This device asked the server to send nudges while the app is closed. It is a record of what the
+	 * student chose, not of whether it is working: whether it is working is up to the browser's
+	 * permission and the server, and `$lib/pwa/push` checks both each time the app starts.
+	 */
+	push: boolean;
 }
 
-export const DEFAULT_PREFS: Prefs = { nudges: DEFAULT_NUDGE_PREFS };
+export const DEFAULT_PREFS: Prefs = { nudges: DEFAULT_NUDGE_PREFS, push: false };
 
 /** The part of `localStorage` this uses, so a test can hand it anything. */
 export interface KV {
@@ -37,7 +43,7 @@ export function loadPrefs(store: KV | null = defaultStore()): Prefs {
 	try {
 		const raw = store.getItem(KEY);
 		const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-		return { nudges: normalizePrefs(parsed?.['nudges']) };
+		return { nudges: normalizePrefs(parsed?.['nudges']), push: parsed?.['push'] === true };
 	} catch {
 		return DEFAULT_PREFS;
 	}
@@ -46,7 +52,7 @@ export function loadPrefs(store: KV | null = defaultStore()): Prefs {
 export function savePrefs(prefs: Prefs, store: KV | null = defaultStore()): void {
 	if (!store) return;
 	try {
-		store.setItem(KEY, JSON.stringify({ nudges: normalizePrefs(prefs.nudges) }));
+		store.setItem(KEY, JSON.stringify({ nudges: normalizePrefs(prefs.nudges), push: prefs.push === true }));
 	} catch {
 		/* full or blocked: the choice lasts until the page is closed, which is the best that can be done */
 	}
@@ -54,6 +60,13 @@ export function savePrefs(prefs: Prefs, store: KV | null = defaultStore()): void
 
 export function updateNudgePrefs(patch: Partial<NudgePrefs>, store: KV | null = defaultStore()): Prefs {
 	const next: Prefs = { ...loadPrefs(store), nudges: { ...loadPrefs(store).nudges, ...patch } };
+	savePrefs(next, store);
+	return next;
+}
+
+/** Records whether this device asked to be nudged while the app is closed, leaving everything else as it was. */
+export function updatePush(on: boolean, store: KV | null = defaultStore()): Prefs {
+	const next: Prefs = { ...loadPrefs(store), push: on };
 	savePrefs(next, store);
 	return next;
 }

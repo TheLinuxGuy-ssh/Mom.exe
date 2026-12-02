@@ -18,7 +18,8 @@
     "test:student": "tsx scripts/student-test.ts",
     "test:abuse": "tsx scripts/abuse-test.ts",
     "check-model": "tsx scripts/check-nim.ts",
-    "sync-edge": "tsx scripts/sync-edge.ts"
+    "sync-edge": "tsx scripts/sync-edge.ts",
+    "gen-vapid": "tsx scripts/gen-vapid.ts"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",

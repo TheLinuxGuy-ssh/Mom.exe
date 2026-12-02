@@ -54,7 +54,7 @@ The last line of that is deliberate. The whole reason to build this is to keep s
 - **A one-tap demo.** `/demo` lets a stranger pick a made-up week (the night owl, exam week, nine to five, the ghost) and land on a populated dashboard with no email. Hosted, it is an anonymous Supabase account talking to the real model under tighter caps; without Supabase it runs entirely in the browser.
 - **A day on screen while she thinks.** The model takes 9 to 35 seconds, so the dashboard draws a labelled first sketch from the code planner straight away and swaps her plan in when it lands. The sketch is never saved and cannot be marked done.
 - **Installable.** Add it to a home screen and it opens like an app, with no signal too: the shell is cached, and in local mode everything works offline. Hosted, your data and the model still need the network, and she falls back to the code planner when they are not there.
-- **She speaks first, only if you ask.** Two kinds of nudge, both off until you switch them on in settings: a few words before a food window shuts, and one when it is time to wind down. Never about a meal you have already told her about, never while you are meant to be asleep, never more than five a day, and every line is a fixed one in her voice held to the same no-scorekeeping filter as her replies. See [Install it, and let her nudge you](#install-it-and-let-her-nudge-you).
+- **She speaks first, only if you ask.** Two kinds of nudge, both off until you switch them on in settings: a few words before a food window shuts, and one when it is time to wind down. Never about a meal you have already told her about, never while you are meant to be asleep, never more than five a day, and every line is a fixed one in her voice held to the same no-scorekeeping filter as her replies. With background push on she can reach you with the app closed. See [Install it, and let her nudge you](#install-it-and-let-her-nudge-you) and [Background push](#background-push-for-a-closed-app).
 - **Plans from free text.** Type "couldn't hydrate at 9:30, friends were in" and the remaining day is rescheduled from the current moment, with the missed need folded into a later block.
 - **One input, two intents.** Chatting and planning share the same box. The model classifies the message, and a request to rework the day hands off to the planner automatically.
 - **Memory across weeks.** The last 20 messages are resent verbatim, older history is compressed into weekly digests, so the request stays bounded as the log grows.
@@ -135,6 +135,7 @@ NIM_API_KEY=
 | `npm run check-model` | Probes NVIDIA NIM and prints `LIVE`, `EOL`, or `NOPE` per model id. |
 | `npm run test:student` | Thirty-two first person exchanges through the real pipeline, checking intent routing, the plan contract, and her voice. Without a key it exercises the fallback path and says so instead of scoring failures. |
 | `npm run sync-edge` | Copies the abuse guard and the exact system prompts into `supabase/functions/_shared/`. Run it after editing `guard.ts` or `prompt.ts`, then redeploy the function. `npm test` fails if the copies are stale. |
+| `npm run gen-vapid` | Makes the key pair background push needs and prints the exact commands for it. Prints only: the private key is a secret and is never written to disk. |
 | `npm run test:abuse` | Probes the abuse gate and voice checks against the live pipeline. |
 | `npm run og` | Regenerates `static/og-image.png` from `static/og-image.svg`. |
 
@@ -189,8 +190,9 @@ The schema lives in `supabase/migrations/` and is committed, and the files are n
 | `0004_profile_situation.sql` | the life situation on the profile |
 | `0005_usage_tables.sql` | `usage_events` and `abuse_events`, which the edge function writes |
 | `0006_anonymous_usage.sql` | `usage_events.anonymous`, which the shared demo ceiling counts |
+| `0007_push.sql` | `push_subscriptions`, `nudge_log` and `register_push_subscription`, for [background push](#background-push-for-a-closed-app) |
 
-Apply all six by hand in the Supabase SQL editor, in order. `0001` is idempotent, so it is safe to run on a project that already has those tables; if you are unsure your live schema matches, compare it with `supabase db dump --schema public` first. **Apply `0005` before deploying the function**: metering reads and writes it, and the function refuses to run unmetered. `0006` is needed only once you turn the demo on; deploying the function ahead of it leaves signed-in users untouched. They are committed rather than pushed by the CLI on purpose, because a migration that arrives in your database without you choosing it is not a migration anyone should want.
+Apply them by hand in the Supabase SQL editor, in order. `0001` is idempotent, so it is safe to run on a project that already has those tables; if you are unsure your live schema matches, compare it with `supabase db dump --schema public` first. **Apply `0005` before deploying the function**: metering reads and writes it, and the function refuses to run unmetered. `0006` is needed only once you turn the demo on; deploying the function ahead of it leaves signed-in users untouched. `0007` is needed only for background push. They are committed rather than pushed by the CLI on purpose, because a migration that arrives in your database without you choosing it is not a migration anyone should want.
 
 **The demo.** `/demo` signs a visitor in anonymously, so it needs one switch: in the Supabase dashboard, Authentication, Sign In / Providers, turn on **Allow anonymous sign-ins**. Then apply `0006` and redeploy `plan`. A demo account is a real auth user flagged `is_anonymous`, which is how the function tells it apart and holds it to the smaller caps. Past a cap the app does not break: a plan request falls back to the in code planner and the banner above the timeline gives her line about why. Demo accounts cannot be signed back into, so they pile up; the commented snippet at the bottom of `0006` deletes the stale ones. For a public deployment also enable CAPTCHA for anonymous sign-ins under Authentication, Attack Protection, so a script cannot mint accounts faster than the ceiling can absorb.
 
@@ -223,7 +225,41 @@ The link path needs no code: the user taps it on the same device, lands back on 
 
 At most five a day, the same one is never said twice (not even across two tabs), nothing is said inside your sleep block, and a nudge that has missed its window is dropped rather than arriving late. The lines are fixed pools, not model output, for the same reason the cat's are: tone matters more than variety, and a fixed line can be tested against `deScorekeep` and `validateMomProse`, which the tests do.
 
-**How it is delivered, and what that cannot do yet.** While Mom.exe is open, in a tab or as an installed app, the page looks once a minute, and again the moment you come back to it. In front of you it is a toast; in a background tab, or in a window you are not working in, it is a system notification if you have allowed them. A closed app says nothing, and browsers slow a background tab's timers down, so a nudge can be a minute or two late there. Nothing is sent from a server and nothing leaves the device. Reaching a closed app needs Web Push, which is the next step.
+**How it is delivered, and what that cannot do yet.** While Mom.exe is open, in a tab or as an installed app, the page looks once a minute, and again the moment you come back to it. In front of you it is a toast; in a background tab, or in a window you are not working in, it is a system notification if you have allowed them. A closed app says nothing by default, and browsers slow a background tab's timers down, so a nudge can be a minute or two late there. By default nothing is sent from a server and nothing leaves the device. Reaching a closed app is what background push is for, and it is a separate switch: see the next section.
+
+## Background push, for a closed app
+
+A switch under the nudges in settings, "also when the app is closed", hands a device's nudges to a server. Once a minute a Supabase function works out who has one due and sends it through the browser's push service, so it arrives with the app shut and the phone locked. It is off until you switch it on, it only appears on a copy of the app that has been set up for it, and it needs a hosted account, because a server is what sends.
+
+**What decides what is said.** The same file the page runs. `src/lib/engine/nudges.ts` is import-free on purpose, and `npm run sync-edge` copies it verbatim into `supabase/functions/_shared/`, with a test that fails on drift. The function adds three things to it: making sure each nudge is said once (`supabase/functions/nudge/run.ts`), the sealing and signing Web Push needs (`_shared/webpush.ts`, RFC 8291 and RFC 8292 on plain WebCrypto, so no npm package and nothing to audit that Deno and Node do not already ship), and a database to keep it in (`0007_push.sql`).
+
+**Setting it up.** None of it can be done from the repository alone, because it needs your project:
+
+1. Run `supabase/migrations/0007_push.sql` in the SQL editor.
+2. `npm run gen-vapid -- mailto:you@example.com` makes the key pair and prints every command below with the values filled in. It writes nothing to disk.
+3. `supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:you@example.com`, and `supabase secrets set NUDGE_SECRET=$(openssl rand -hex 24)`.
+4. `supabase functions deploy nudge --no-verify-jwt`. It has no user token to check when the schedule calls it, so it checks its own secret instead, in constant time, and refuses everything if `NUDGE_SECRET` is missing or under 16 characters.
+5. Put the public key in the app as `VITE_VAPID_PUBLIC_KEY` (Vercel, Environment Variables) and redeploy. Until then the switch does not appear.
+6. Schedule it: fill in the two placeholders in `supabase/cron/nudge.sql.example` and run it. It keeps the secret in the vault, not in the job.
+7. Try it: with the switch on, "send me a test" in settings goes through the server and the push service to your device, and says what happened. Or `curl -X POST https://<ref>.supabase.co/functions/v1/nudge -H "x-nudge-secret: <the secret>"` for the counts of a real run.
+
+**How it behaves.**
+
+- **One sender per device.** While a device has push on, the page stands down and says nothing, so a nudge is never said twice. If push stops working (permission taken back, the subscription lost) the page takes over again at once.
+- **At most once.** The function records a nudge before sending it, so two overlapping runs cannot both send it. If the push service was only having a bad minute the record is given back and the next minute tries again, for as long as the window lasts; a nudge the push service accepted and the phone never showed is not resent.
+- **It never speaks against the settings.** Turning it off, signing out and wiping an account all take the device off push, and the device falls silent before the server is told, so even an unreachable server cannot keep a phone buzzing. A subscription nobody asked for is removed the next time the app starts. A device the push service says is gone is dropped by the function.
+- **A push always shows something.** Browsers take the permission away from a site that receives pushes and shows nothing, so a message that arrives empty or damaged still becomes a plain line from her. A tap only ever opens a page of this app, whatever the notification carried.
+- **A kill switch.** `supabase secrets set NUDGES=off` stops it sending anything, from either door, without undeploying it.
+
+**What the server keeps and reads.** For each device: the push address and its two keys, and which kinds it asked to hear. For each user: a note of which nudges have been sent today, kept two weeks. To decide what is due it reads the profile, today's plan, the marks and the check-ins that the account already holds. Nothing it reads goes to a model: the function never calls one. The message itself is encrypted to the device, so the push service carries ciphertext and an address and cannot read the words. The function logs counts and never an address, a key or a word that was said.
+
+**The limits, plainly.**
+
+- A device with push on leaves its nudges to the function, so **if the schedule is not running it hears nothing at all.** Check `cron.job_run_details` (the commands are at the bottom of the cron example), and keep the page's own nudges in mind as the fallback only for devices that have push off.
+- iPhone and iPad only receive push once the app is on the home screen (16.4 or later), and say so in settings.
+- Push services decide when a message really arrives. A nudge is sent with a ten minute lifetime and dropped after it, never delivered late.
+- Anyone can start a demo account (`/demo`), and a demo account can switch push on for a device, up to ten devices each, like any other. If that worries you, turn on CAPTCHA for anonymous sign-ins and delete stale ones with the snippet in `0006_anonymous_usage.sql`. Deleting an account removes its devices and its send log.
+- Rotating the keys (`npm run gen-vapid` again) moves every device on its own the next time the app opens, and until it does the push services refuse what is sent to it.
 
 ## Model choice, and what was ruled out
 
@@ -330,7 +366,7 @@ src/
 │   ├── engine/       # pure logic: context, memory, shape, stats, time, scrub, nudges
 │   ├── llm/          # prompt, schema, parser, normalize, client, template fallback
 │   ├── nudges/       # the scheduler that speaks first, and its browser glue
-│   ├── pwa/          # install prompt and the service worker's caching rules
+│   ├── pwa/          # install prompt, the service worker's caching rules, and push
 │   ├── storage/      # Storage interface plus localStorage and Supabase backends
 │   ├── components/   # one Svelte file per surface
 │   └── auth/         # session and Supabase auth helpers
@@ -339,6 +375,8 @@ src/
 scripts/              # eval, nim check, og and icon render, student persona walkthrough
 dev-fixtures/         # four synthetic personas for eval and demo seeding
 supabase/migrations/  # SQL applied by hand in the Supabase SQL editor
+supabase/functions/   # the `plan` (model proxy) and `nudge` (push) edge functions, and what they share
+supabase/cron/        # the schedule that runs `nudge` once a minute, as an example to fill in
 ```
 
 The `engine/` and `llm/` directories import no Svelte, which is what makes the unit tests runnable without a DOM.
@@ -575,7 +613,7 @@ Link previews read tags from `src/app.html` and never run JavaScript, so the Ope
 - [x] Voice pass with a ban list for scorekeeper language
 - [x] Desktop widgets for sleep, meals, and day shape
 - [x] Installable app, with in-app nudges before a meal window shuts and at wind-down
-- [ ] Push notifications while the app is closed (next)
+- [x] Push notifications while the app is closed (opt in, needs the setup above)
 - [ ] Export conversations as JSON
 - [ ] Weekly digest view in the history tab
 - [ ] Decide whether local inference comes back, and if so where it lives

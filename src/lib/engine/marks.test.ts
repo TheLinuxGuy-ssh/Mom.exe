@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { marksFromFollowups } from './marks';
 
@@ -27,5 +29,34 @@ describe('marksFromFollowups', () => {
 
 	it('is empty for nothing', () => {
 		expect(marksFromFollowups([])).toEqual({});
+	});
+});
+
+describe('rows that are not from the app', () => {
+	// the push function reads these straight from the database, where `followed` is only text
+	it('counts only a yes or a no, whatever else a row says', () => {
+		const odd = (followed: string) => ({ block_ref: '07:30-08:00', followed });
+		expect(marksFromFollowups([odd('maybe')])).toEqual({});
+		expect(marksFromFollowups([odd('')])).toEqual({});
+		expect(marksFromFollowups([odd('YES')])).toEqual({});
+		expect(marksFromFollowups([odd('maybe'), odd('no')])).toEqual({ '07:30-08:00': 'no' });
+	});
+
+	it('cannot be made to touch the prototype by a block ref', () => {
+		const rows = [{ block_ref: '__proto__', followed: 'yes' }, { block_ref: 'constructor', followed: 'no' }];
+		const marks = marksFromFollowups(rows);
+		expect(Object.keys(marks)).toEqual([]);
+		expect(({} as Record<string, unknown>)['yes']).toBeUndefined();
+	});
+});
+
+describe('portability', () => {
+	// the push function runs this same file, copied into a Deno bundle where `../anything` is nothing
+	const source = readFileSync(resolve(import.meta.dirname, 'marks.ts'), 'utf8');
+
+	it('has no imports', () => {
+		expect(source).not.toMatch(/^\s*import\s/m);
+		expect(source).not.toMatch(/\brequire\(/);
+		expect(source).not.toMatch(/\bimport\(/);
 	});
 });

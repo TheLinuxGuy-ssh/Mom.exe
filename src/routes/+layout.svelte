@@ -6,6 +6,7 @@
 	import { registerServiceWorker } from '$lib/pwa/register';
 	import { watchInstall } from '$lib/pwa/install';
 	import { startNudges } from '$lib/nudges/browser';
+	import { pushCoversNudges, reconcilePush } from '$lib/pwa/push-browser';
 
 	let { children } = $props();
 
@@ -16,12 +17,16 @@
 	 * Nudges and the install prompt start here for the same reason: she speaks up wherever in the
 	 * app you happen to be, and the browser offers the install once, early, to a page that is
 	 * already listening for it.
+	 *
+	 * Background push is checked here too, and the page keeps quiet for as long as the server says
+	 * the nudges for this device, so each one is said once, by one of them.
 	 */
 	onMount(() => {
 		touchCatDay();
 		registerServiceWorker();
 		const stopInstall = watchInstall();
-		const stopNudges = startNudges();
+		const stopNudges = startNudges(pushCoversNudges);
+		void reconcilePush();
 		return () => {
 			stopInstall();
 			stopNudges();

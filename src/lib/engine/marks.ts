@@ -1,5 +1,3 @@
-import type { Followup } from '../storage/types';
-
 /**
  * The marks on a plan, from its follow-up rows: `block_ref` ("HH:MM-HH:MM") to what the student said.
  *
@@ -7,15 +5,23 @@ import type { Followup } from '../storage/types';
  * assigning unconditionally would let an older row win. A row that says "n/a" is not a mark at all
  * and is skipped, so an older yes or no under it still stands.
  *
- * One function because two places read marks, the dashboard to draw them and the nudge scheduler to
- * leave a block alone once it has one, and they must not disagree about what counts.
+ * One function because three places read marks, the dashboard to draw them, the nudge scheduler in
+ * the browser and the push function on the server to leave a block alone once it has one, and they
+ * must not disagree about what counts. Import-free for the last of those: `npm run sync-edge` copies
+ * this file verbatim into `supabase/functions/_shared/`.
  */
-export function marksFromFollowups(
-	rows: readonly Pick<Followup, 'block_ref' | 'followed'>[]
-): Record<string, 'yes' | 'no'> {
+
+/** The two columns that matter, so a row from the app's storage and one straight from PostgREST both fit. */
+export interface FollowupRow {
+	block_ref: string;
+	followed: string;
+}
+
+export function marksFromFollowups(rows: readonly FollowupRow[]): Record<string, 'yes' | 'no'> {
 	const map: Record<string, 'yes' | 'no'> = {};
 	for (const r of rows) {
-		if (r.followed === 'na') continue;
+		// only a yes or a no is a mark. "n/a" is not one, and neither is anything else a row might hold
+		if (r.followed !== 'yes' && r.followed !== 'no') continue;
 		if (map[r.block_ref] === undefined) map[r.block_ref] = r.followed;
 	}
 	return map;

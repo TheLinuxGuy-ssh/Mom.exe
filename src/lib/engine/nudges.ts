@@ -109,6 +109,39 @@ export interface Nudge {
 
 // ---- time, kept local so the file has no imports ----------------------------------------------
 
+/**
+ * The student's own date and minute of the day, for an instant, in their timezone.
+ *
+ * The browser gets this from `engine/time.ts`. The push function cannot import that, so the same
+ * answer is worked out here, and a test holds the two to each other across whole days in several
+ * zones, daylight saving included. A zone the runtime does not know is read as UTC, as the app
+ * reads it, so one bad profile cannot stop anyone else's nudges.
+ */
+export function localClock(tz: unknown, now: Date): { date: string; minutes: number } {
+	const partsIn = (zone: string) =>
+		new Intl.DateTimeFormat('en-CA', {
+			timeZone: zone,
+			year: 'numeric',
+			month: '2-digit',
+			day: '2-digit',
+			hour: '2-digit',
+			minute: '2-digit',
+			hourCycle: 'h23'
+		}).formatToParts(now);
+	let parts: Intl.DateTimeFormatPart[];
+	try {
+		parts = partsIn(typeof tz === 'string' ? tz : 'UTC');
+	} catch {
+		parts = partsIn('UTC');
+	}
+	const get = (type: Intl.DateTimeFormatPartTypes): string => parts.find((p) => p.type === type)?.value ?? '';
+	// `% 24` because a runtime that ignores `hourCycle` says "24" for the hour after midnight
+	return {
+		date: `${get('year')}-${get('month')}-${get('day')}`,
+		minutes: (Number(get('hour')) % 24) * 60 + Number(get('minute'))
+	};
+}
+
 function toMin(hhmm: unknown): number | null {
 	if (typeof hhmm !== 'string') return null;
 	const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());

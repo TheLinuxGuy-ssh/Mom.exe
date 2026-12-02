@@ -123,6 +123,12 @@ export interface NudgeDeps {
 	focused?: () => boolean;
 	/** whether a system notification is allowed */
 	canNotify: () => boolean;
+	/**
+	 * True while somebody else is saying this device's nudges: the server, when background push is on.
+	 * Two sources for one nudge is one nudge too many, so the page says nothing and reads nothing.
+	 * Asked on every look, so it can change at any time, and left out it is taken to be false.
+	 */
+	standDown?: () => boolean;
 	/** says it; true when it was actually said */
 	deliver: (nudge: Nudge, how: Delivery) => Promise<boolean>;
 }
@@ -172,6 +178,8 @@ export function createNudgeRuntime(deps: NudgeDeps): NudgeRuntime {
 		try {
 			const userId = deps.userId();
 			if (!userId) return null;
+			// the server has this device, so there is nothing for the page to read or to say
+			if (deps.standDown?.()) return null;
 			const prefs = deps.prefs();
 			// nothing is read at all unless somebody has asked to be nudged
 			if (!prefs.meals && !prefs.bedtime) return null;

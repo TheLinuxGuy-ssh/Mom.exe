@@ -13,7 +13,16 @@ import {
 	parseLimit,
 	replyAdvice
 } from '../../../supabase/functions/_shared/policy';
-import { GUARD_DEST, PROMPT_DEST, renderGuard, renderPrompt } from '../../../scripts/sync-edge-lib';
+import {
+	GUARD_DEST,
+	MARKS_DEST,
+	NUDGES_DEST,
+	PROMPT_DEST,
+	renderGuard,
+	renderMarks,
+	renderNudges,
+	renderPrompt
+} from '../../../scripts/sync-edge-lib';
 import { buildClassifyFirstMessages, buildOneShotMessages, buildRepairMessages, CANONICAL_ONE_SHOT_SYSTEM, CLASSIFY_SYSTEM_PROMPT } from './prompt';
 import type { ContextPayload } from '$lib/engine/context';
 
@@ -32,6 +41,14 @@ describe('the files the edge function borrows from the app', () => {
 
 	it('prompt.ts matches the system prompts the app sends. fix: npm run sync-edge', () => {
 		expect(readFileSync(PROMPT_DEST, 'utf8')).toBe(renderPrompt());
+	});
+
+	it('nudges.ts is a verbatim copy of the rules for what she says unprompted. fix: npm run sync-edge', () => {
+		expect(readFileSync(NUDGES_DEST, 'utf8')).toBe(renderNudges());
+	});
+
+	it('marks.ts is a verbatim copy of what counts as a block dealt with. fix: npm run sync-edge', () => {
+		expect(readFileSync(MARKS_DEST, 'utf8')).toBe(renderMarks());
 	});
 
 	it('the generated module really exports both pins', async () => {

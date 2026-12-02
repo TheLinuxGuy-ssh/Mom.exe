@@ -1,11 +1,17 @@
 /**
  * What the edge function is allowed to borrow from the app, and how it is rendered.
  *
- * The `plan` function runs on Deno and cannot import from `src/`, so two things are copied into
+ * The edge functions run on Deno and cannot import from `src/`, so what they borrow is copied into
  * `supabase/functions/_shared/`:
  *
  *   guard.ts   a verbatim copy of `src/lib/llm/guard.ts`, which is written to be portable
  *   prompt.ts  the exact system prompts the hosted client sends, generated from `prompt.ts`
+ *   nudges.ts  a verbatim copy of `src/lib/engine/nudges.ts`: when mom speaks first, and what she says
+ *   marks.ts   a verbatim copy of `src/lib/engine/marks.ts`: which blocks the student has dealt with
+ *
+ * The last two are what the `nudge` function runs to decide what to push, so it decides exactly what
+ * the browser's scheduler decides. `webpush.ts` is not here: it is written for the edge and lives
+ * there, and `src/lib/edge/webpush.test.ts` tests it in place.
  *
  * Rendering lives here, apart from the script that writes files, so a unit test can ask "is the
  * committed copy still what the app would produce?" without touching the disk.
@@ -20,8 +26,21 @@ export const GUARD_SRC = resolve(ROOT, 'src/lib/llm/guard.ts');
 export const GUARD_DEST = resolve(ROOT, 'supabase/functions/_shared/guard.ts');
 export const PROMPT_DEST = resolve(ROOT, 'supabase/functions/_shared/prompt.ts');
 
+export const NUDGES_SRC = resolve(ROOT, 'src/lib/engine/nudges.ts');
+export const NUDGES_DEST = resolve(ROOT, 'supabase/functions/_shared/nudges.ts');
+export const MARKS_SRC = resolve(ROOT, 'src/lib/engine/marks.ts');
+export const MARKS_DEST = resolve(ROOT, 'supabase/functions/_shared/marks.ts');
+
 export function renderGuard(): string {
 	return readFileSync(GUARD_SRC, 'utf8');
+}
+
+export function renderNudges(): string {
+	return readFileSync(NUDGES_SRC, 'utf8');
+}
+
+export function renderMarks(): string {
+	return readFileSync(MARKS_SRC, 'utf8');
 }
 
 export function renderPrompt(): string {

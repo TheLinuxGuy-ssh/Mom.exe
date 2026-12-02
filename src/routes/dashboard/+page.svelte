@@ -48,6 +48,7 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 	import PlanSkeleton from '$lib/components/PlanSkeleton.svelte';
 	import { LONG_TOAST_MS, toast } from '$lib/stores/toast';
 	import { invalidateNudges } from '$lib/nudges/browser';
+	import { disablePush, reconcilePush } from '$lib/pwa/push-browser';
 
 	let profile = $state<Profile | null>(null);
 	let checkins = $state<Checkin[]>([]);
@@ -149,6 +150,9 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 			goto('/login');
 			return;
 		}
+		// signing in does not reload the page, so the first check at start-up may have been for nobody.
+		// It does nothing the second time for the same account
+		void reconcilePush();
 		try {
 			if (session.mode === 'supabase') {
 				await getSessionUser();
@@ -597,6 +601,9 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		askSignOut = false;
 		signingOut = true;
 		try {
+			// first, while the session can still tell the server to forget this device. Otherwise she
+			// would keep nudging a phone whose owner has signed out
+			await disablePush();
 			await supabaseSignOut();
 		} catch (err) {
 			// the local session is cleared either way. leaving the student on the dashboard because

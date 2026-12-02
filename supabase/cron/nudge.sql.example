@@ -1,0 +1,63 @@
+-- Mom.exe — run the `nudge` function once a minute.
+--
+-- This is what makes mom speak first while the app is closed: every minute, Supabase calls the
+-- function, which works out who has a nudge due and sends it. Without it, background push sends
+-- nothing. A device with background push switched on leaves its nudges to the function, so it hears
+-- nothing at all until this is running.
+--
+-- It is an example and not a migration because it holds a secret and a project address. Copy it,
+-- fill in the two <...> values, and run it in the Supabase SQL editor.
+--
+-- Before this: apply 0007_push.sql, deploy the function (`supabase functions deploy nudge
+-- --no-verify-jwt`) and set its secrets (`npm run gen-vapid` prints the commands).
+--
+--   <project-ref>   the first part of your project's address: https://<project-ref>.supabase.co
+--   <NUDGE_SECRET>  the same value you set as the NUDGE_SECRET function secret, 16 characters or more
+--
+-- Safe to run again: scheduling a job with a name that exists replaces it.
+
+create extension if not exists pg_cron;
+create extension if not exists pg_net with schema extensions;
+
+-- The secret goes in the vault, not in the job. A job's command is readable by anyone who can read
+-- the `cron.job` table, and a secret in it would be as public as the dashboard login. Run this line
+-- once; to change the secret later, update it in the vault and in the function's secrets together.
+select vault.create_secret('<NUDGE_SECRET>', 'nudge_secret');
+
+select cron.schedule(
+	'mom-exe-nudge',
+	'* * * * *',
+	$$
+	select net.http_post(
+		url := 'https://<project-ref>.supabase.co/functions/v1/nudge',
+		headers := jsonb_build_object(
+			'Content-Type', 'application/json',
+			'x-nudge-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'nudge_secret')
+		),
+		body := '{}'::jsonb,
+		-- the function answers in a second or two. This is how long to wait before giving up on it
+		timeout_milliseconds := 20000
+	);
+	$$
+);
+
+-- Housekeeping, once a day: nothing reads a row of the send log after the day it is for has passed
+select cron.schedule(
+	'mom-exe-nudge-cleanup',
+	'17 3 * * *',
+	$$ delete from public.nudge_log where created_at < now() - interval '14 days' $$
+);
+
+-- ---- checking on it --------------------------------------------------------------------------------
+--
+-- Is it running, and is it getting through?
+--   select start_time, status, return_message from cron.job_run_details order by start_time desc limit 5;
+--   select created, status_code, content from net._http_response order by created desc limit 5;
+-- A healthy minute is a 200 whose content is counts only, such as {"subscriptions":1,"users":1,"due":0,...}.
+--   401  the secret in the vault is not the function's NUDGE_SECRET
+--   503  the function has no NUDGE_SECRET (or one under 16 characters), or is failing: see its logs
+--   500  the VAPID secrets are missing or do not belong together
+--
+-- Stopping it:
+--   select cron.unschedule('mom-exe-nudge');            -- the schedule
+--   supabase secrets set NUDGES=off                     -- or leave it running and have the function send nothing

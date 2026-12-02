@@ -11,13 +11,15 @@
 	import { getStorage } from '$lib/storage';
 	import { isValidTimezone } from '$lib/engine/time';
 	import { getSession } from '$lib/auth/session';
-	import { toast } from '$lib/stores/toast';
+	import { LONG_TOAST_MS, toast } from '$lib/stores/toast';
 	import { seedPersona, PERSONAS } from '../../../dev-fixtures/personas';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import Switch from '$lib/components/Switch.svelte';
 	import InstallHint from '$lib/components/InstallHint.svelte';
 	import { loadPrefs, updateNudgePrefs } from '$lib/prefs';
 	import type { NudgePrefs } from '$lib/engine/nudges';
+	import { UNAVAILABLE_NOTE, describeTest, enableFailure, showsSwitch, type Unavailable } from '$lib/pwa/push';
+	import { disablePush, getPush, pushUnavailable, reconcilePush, serverTest } from '$lib/pwa/push-browser';
 	import {
 		invalidateNudges,
 		nudgeNow,
@@ -33,6 +35,21 @@
 	let nudgePrefs = $state<NudgePrefs>(loadPrefs().nudges);
 	let permission = $state<PermissionState>('default');
 	let sendingTest = $state(false);
+
+	// whether this device asked a server to nudge it while the app is closed, and whether it can
+	let pushOn = $state(loadPrefs().push);
+	let pushBusy = $state(false);
+	/** undefined until the page is in a browser and can tell, so nothing flashes in and out on load */
+	let pushWhy = $state<Unavailable | null | undefined>(undefined);
+	const pushNote = $derived(
+		pushWhy
+			? UNAVAILABLE_NOTE[pushWhy]
+			: pushOn
+				? nudgePrefs.meals || nudgePrefs.bedtime
+					? "On. A server reads your meal times and today's plan and sends the nudges you switched on, even with the app closed. It keeps this device's address and a note of what it has already sent, and none of it goes to a model."
+					: 'On, but both kinds above are off, so she has nothing to send. Switch one of them on.'
+				: 'Off. Turn it on and a server sends the nudges above even when the app is closed, not only while it is open.'
+	);
 	const permissionNote = $derived(
 		permission === 'granted'
 			? 'Notifications are allowed on this device, so she can reach you when the app is not in front of you.'
@@ -59,6 +76,12 @@
 
 	onMount(async () => {
 		permission = permissionState();
+		pushWhy = pushUnavailable();
+		// the check at start-up may have turned it off (permission taken back, say), so look again after it
+		void reconcilePush().then(() => {
+			pushOn = loadPrefs().push;
+			permission = permissionState();
+		});
 		const session = getSession();
 		if (!session) {
 			goto('/login');
@@ -129,6 +152,9 @@
 		try {
 			await getStorage().deleteAll(session.userId);
 			invalidateNudges();
+			// this device's address is part of what was wiped, and the server should not keep sending to it
+			await disablePush();
+			pushOn = false;
 			toast('wiped. fresh start.');
 			await goto('/onboarding');
 		} catch (err) {
@@ -161,12 +187,39 @@
 
 	async function setNudge(kind: keyof NudgePrefs, on: boolean): Promise<void> {
 		nudgePrefs = updateNudgePrefs({ [kind]: on }).nudges;
-		if (!on) return;
 		// asked here, in the click itself: a browser ignores a request that does not come from one,
 		// and remembers the ignoring as a no
-		if (permission === 'default') permission = await requestPermission();
+		if (on && permission === 'default') permission = await requestPermission();
+		// The server decides what to send once push is on, so it has to hear what just changed, and
+		// most of all when something was switched off: that is the one that must not be missed
+		if (pushOn && !(await getPush().sync())) {
+			toast('saved on this device, but the server could not be told. background nudges may not match until you are back online.', 'warn', LONG_TOAST_MS);
+		}
+		if (!on) return;
 		// if something is already due they should hear it now, not a minute from now, or it looks broken
 		nudgeNow();
+	}
+
+	async function setPush(on: boolean): Promise<void> {
+		if (pushBusy) return;
+		pushBusy = true;
+		try {
+			if (!on) {
+				await getPush().disable();
+				pushOn = false;
+				toast('off. she will only speak up while the app is open.');
+				return;
+			}
+			// asked first and from the click itself, for the same reason as above
+			if (permission === 'default') permission = await requestPermission();
+			const result = await getPush().enable();
+			permission = permissionState();
+			pushOn = loadPrefs().push;
+			if (result.ok) toast('on. she can reach you now, even with the app closed.', 'ok', LONG_TOAST_MS);
+			else toast(enableFailure(result.reason), 'warn', LONG_TOAST_MS);
+		} finally {
+			pushBusy = false;
+		}
 	}
 
 	async function allowNotifications(): Promise<void> {
@@ -178,6 +231,12 @@
 		if (sendingTest) return;
 		sendingTest = true;
 		try {
+			if (getPush().isActive()) {
+				// the whole road: the server, the push service, and this device. A test from the page
+				// would always work, so it would prove nothing about the part that can fail
+				toast(describeTest(await serverTest()), 'ok', LONG_TOAST_MS);
+				return;
+			}
 			// the toast form says it itself; the notification form needs pointing at
 			if ((await sendTestNudge()) === 'system') toast('sent. look for it in your notifications.');
 		} finally {
@@ -233,9 +292,10 @@
 	<section class="card p-5 space-y-4">
 		<h2 class="font-black uppercase text-sm tracking-widest text-brown">nudges</h2>
 		<p class="text-[11px] font-semibold leading-relaxed text-mute">
-			Mom is quiet unless you ask otherwise, so both of these start off. She will not mention a meal you
+			Mom is quiet unless you ask otherwise, so these start off. She will not mention a meal you
 			have already told her about, or anything while you are meant to be asleep, and never more than five
-			a day. While Mom.exe is open she checks once a minute; nothing is sent from a server.
+			a day. She only speaks up while Mom.exe is open, checking once a minute on this device, unless you
+			switch on the last option below.
 		</p>
 		<div class="space-y-4">
 			<Switch
@@ -251,6 +311,18 @@
 				hint="once, when your wind-down starts"
 			/>
 		</div>
+		{#if pushWhy !== undefined && showsSwitch(pushWhy)}
+			<div class="space-y-2 border-t-2 border-ink/10 pt-4">
+				<Switch
+					checked={pushOn}
+					disabled={pushBusy || pushWhy !== null}
+					onchange={(on) => void setPush(on)}
+					label="also when the app is closed"
+					hint="a server sends them to this device, so she can reach you without the app open"
+				/>
+				<p class="text-[11px] font-semibold leading-relaxed text-mute">{pushNote}</p>
+			</div>
+		{/if}
 		<InstallHint />
 		<div class="flex flex-wrap items-center gap-2">
 			{#if permission === 'default'}
