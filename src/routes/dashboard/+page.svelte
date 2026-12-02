@@ -45,7 +45,7 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 	import Mascot from '$lib/components/Mascot.svelte';
 	import DashboardSkeleton from '$lib/components/DashboardSkeleton.svelte';
 	import PlanSkeleton from '$lib/components/PlanSkeleton.svelte';
-	import { toast } from '$lib/stores/toast';
+	import { LONG_TOAST_MS, toast } from '$lib/stores/toast';
 
 	let profile = $state<Profile | null>(null);
 	let checkins = $state<Checkin[]>([]);
@@ -356,7 +356,13 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 				await refresh();
 
 				if (!result.advice) {
-					toast(result.fallbackReason ? 'mom could not reach the model, try again' : 'mom had nothing to say', 'warn');
+					if (result.refused && result.fallbackReason) {
+						// turned away by a usage cap. Her own line says when to come back or what to do
+						// instead, which "could not reach the model, try again" would have buried
+						toast(result.fallbackReason, 'warn', LONG_TOAST_MS);
+					} else {
+						toast(result.fallbackReason ? 'mom could not reach the model, try again' : 'mom had nothing to say', 'warn');
+					}
 					return false;
 				}
 

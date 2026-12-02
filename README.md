@@ -400,7 +400,9 @@ model's plan with a short fade. Four rules keep it honest:
   true of a fallback and false of a sketch, so it must not appear on one.
 
 When a plan for today already exists it stays on screen and readable under a "mom is rearranging the rest
-of your day" chip. If the model fails, the sketch goes away and the usual fallback applies.
+of your day" chip. If the model fails, the sketch goes away and the usual fallback applies. A note turned
+away by a usage cap shows her own line ("come back tomorrow, or sign in with your email") instead of
+"could not reach the model", because the function is up and has said no on purpose.
 
 Turn on `VITE_LLM_TIMING=true` to see all of this yourself: it logs elapsed ms, `prompt_tokens` and
 `cached_tokens` per call. The `cached_tokens` figure is how you confirm a provider is actually caching
