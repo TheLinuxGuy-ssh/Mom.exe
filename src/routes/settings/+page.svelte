@@ -16,7 +16,7 @@
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import Switch from '$lib/components/Switch.svelte';
 	import InstallHint from '$lib/components/InstallHint.svelte';
-	import { loadPrefs, updateNudgePrefs } from '$lib/prefs';
+	import { loadPrefs, loadWeekly, setWeeklyOn, updateNudgePrefs } from '$lib/prefs';
 	import type { NudgePrefs } from '$lib/engine/nudges';
 	import { UNAVAILABLE_NOTE, describeTest, enableFailure, showsSwitch, type Unavailable } from '$lib/pwa/push';
 	import { disablePush, getPush, pushUnavailable, reconcilePush, serverTest } from '$lib/pwa/push-browser';
@@ -35,6 +35,9 @@
 	let nudgePrefs = $state<NudgePrefs>(loadPrefs().nudges);
 	let permission = $state<PermissionState>('default');
 	let sendingTest = $state(false);
+
+	// the Sunday note is the one choice here that starts on: it only ever sits on the dashboard
+	let weeklyOn = $state(loadWeekly().on);
 
 	// whether this device asked a server to nudge it while the app is closed, and whether it can
 	let pushOn = $state(loadPrefs().push);
@@ -92,6 +95,10 @@
 			.catch(() => null);
 		if (!profile) toast('could not load your profile. check your connection.', 'warn');
 	});
+
+	function setWeekly(on: boolean): void {
+		weeklyOn = setWeeklyOn(on).on;
+	}
 
 	async function saveProfile(): Promise<void> {
 		const session = getSession();
@@ -335,6 +342,25 @@
 			</button>
 		</div>
 		<p class="text-[11px] font-semibold leading-relaxed text-mute">{permissionNote}</p>
+	</section>
+
+	<section class="card p-5 space-y-4">
+		<h2 class="font-black uppercase text-sm tracking-widest text-brown">sunday note</h2>
+		<p class="text-[11px] font-semibold leading-relaxed text-mute">
+			On a Sunday, a note on the dashboard with up to two good things from your week, each with how many
+			days it is about. It only says what went well, keeps no streak, and says nothing at all when she has
+			fewer than four days of yours to go on. It is worked out on this device from what she already has, and
+			you can put it away once it is there.
+		</p>
+		<Switch
+			checked={weeklyOn}
+			onchange={setWeekly}
+			label="a note on sundays"
+			hint="the good things from your week, and nothing else"
+		/>
+		{#if weeklyOn}
+			<a href="/dashboard?week=1" class="btn !rounded-xl px-4 py-2 text-xs inline-block">show me this week's</a>
+		{/if}
 	</section>
 
 	<section class="card p-5 space-y-4">

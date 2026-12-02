@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS, loadPrefs, savePrefs, updateNudgePrefs, updatePush, type KV } from './prefs';
+import {
+	DEFAULT_PREFS,
+	DEFAULT_WEEKLY,
+	dismissWeek,
+	loadPrefs,
+	loadWeekly,
+	savePrefs,
+	saveWeekly,
+	setWeeklyOn,
+	updateNudgePrefs,
+	updatePush,
+	type KV
+} from './prefs';
 
 function memory(initial: Record<string, string> = {}): KV & { data: Record<string, string> } {
 	const data = { ...initial };
@@ -113,5 +125,86 @@ describe('the background push choice', () => {
 			}
 		};
 		expect(() => updatePush(true, angry)).not.toThrow();
+	});
+});
+
+describe('the Sunday note choice', () => {
+	const KEY = 'momexe:weekly';
+
+	it('starts on, with nothing put away, which is the one setting that does', () => {
+		expect(loadWeekly(memory())).toEqual({ on: true, dismissed: null });
+		expect(DEFAULT_WEEKLY).toEqual({ on: true, dismissed: null });
+	});
+
+	it('is off only for a real false, and a damaged value falls back to the default', () => {
+		for (const value of ['"false"', '0', 'null', '"off"', '{}', '[]', 'true', '1']) {
+			expect(loadWeekly(memory({ [KEY]: `{"on":${value}}` })).on, value).toBe(true);
+		}
+		expect(loadWeekly(memory({ [KEY]: '{"on":false}' })).on).toBe(false);
+		for (const bad of ['not json', '[]', 'null', '"x"', '5', '{']) {
+			expect(loadWeekly(memory({ [KEY]: bad })), bad).toEqual({ on: true, dismissed: null });
+		}
+	});
+
+	it('remembers being switched off, and on again', () => {
+		const store = memory();
+		expect(setWeeklyOn(false, store)).toEqual({ on: false, dismissed: null });
+		expect(loadWeekly(store).on).toBe(false);
+		expect(setWeeklyOn(true, store).on).toBe(true);
+		expect(loadWeekly(store).on).toBe(true);
+	});
+
+	it('remembers which week was put away, without changing whether it is on', () => {
+		const store = memory();
+		setWeeklyOn(false, store);
+		expect(dismissWeek('2026-12-06', store)).toEqual({ on: false, dismissed: '2026-12-06' });
+		expect(loadWeekly(store)).toEqual({ on: false, dismissed: '2026-12-06' });
+		setWeeklyOn(true, store);
+		// switching it back on does not bring this week's note back, the next Sunday does
+		expect(loadWeekly(store)).toEqual({ on: true, dismissed: '2026-12-06' });
+		expect(dismissWeek('2026-12-13', store).dismissed).toBe('2026-12-13');
+		// and putting a note away leaves it on, so the next Sunday's comes
+		expect(dismissWeek('2026-12-20', memory())).toEqual({ on: true, dismissed: '2026-12-20' });
+	});
+
+	it('takes a put-away week only if it is a date', () => {
+		for (const bad of ['"yesterday"', '5', 'null', '"2026-12-6"', '"2026-12-06T10:00"', '{}', '""']) {
+			expect(loadWeekly(memory({ [KEY]: `{"dismissed":${bad}}` })).dismissed, bad).toBeNull();
+		}
+		expect(loadWeekly(memory({ [KEY]: '{"dismissed":"2026-12-06"}' })).dismissed).toBe('2026-12-06');
+	});
+
+	it('is kept apart from the nudges: neither one can touch the other', () => {
+		const store = memory();
+		updateNudgePrefs({ meals: true, bedtime: true }, store);
+		updatePush(true, store);
+		expect(KEY in store.data).toBe(false);
+		setWeeklyOn(false, store);
+		dismissWeek('2026-12-06', store);
+		expect(loadPrefs(store)).toEqual({ nudges: { meals: true, bedtime: true }, push: true });
+		expect(JSON.parse(store.data['momexe:prefs']!)).toEqual({ nudges: { meals: true, bedtime: true }, push: true });
+	});
+
+	it('writes only what it knows', () => {
+		const store = memory({ [KEY]: '{"on":false,"dismissed":"2026-12-06","theme":"x"}' });
+		saveWeekly(loadWeekly(store), store);
+		expect(JSON.parse(store.data[KEY]!)).toEqual({ on: false, dismissed: '2026-12-06' });
+	});
+
+	it('works with no storage, and with storage that throws', () => {
+		expect(loadWeekly(null)).toEqual(DEFAULT_WEEKLY);
+		expect(() => saveWeekly({ on: false, dismissed: null }, null)).not.toThrow();
+		expect(setWeeklyOn(false, null).on).toBe(false);
+		const angry: KV = {
+			getItem: () => {
+				throw new Error('blocked');
+			},
+			setItem: () => {
+				throw new Error('full');
+			}
+		};
+		expect(loadWeekly(angry)).toEqual(DEFAULT_WEEKLY);
+		expect(() => saveWeekly({ on: false, dismissed: null }, angry)).not.toThrow();
+		expect(() => dismissWeek('2026-12-06', angry)).not.toThrow();
 	});
 });

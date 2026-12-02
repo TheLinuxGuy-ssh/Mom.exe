@@ -54,6 +54,12 @@ export const DEMO_PERSONAS: DemoPersona[] = [
 		title: 'the ghost',
 		blurb: 'one check-in, twelve days ago, then nothing. watch her not scold.',
 		tryNote: 'ok i am back. what now'
+	},
+	{
+		key: 'steadier',
+		title: 'getting steadier',
+		blurb: 'ten days of sleep creeping up and bedtime creeping earlier. open settings, ask for this week\'s note, and see what she notices.',
+		tryNote: 'slept well, had all three meals'
 	}
 ];
 

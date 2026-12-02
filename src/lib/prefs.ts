@@ -70,3 +70,62 @@ export function updatePush(on: boolean, store: KV | null = defaultStore()): Pref
 	savePrefs(next, store);
 	return next;
 }
+
+/**
+ * The Sunday note, which is the one setting in this file that starts on.
+ *
+ * Everything above is about letting her reach out, which is why it all starts off. The Sunday note
+ * never does: it sits on the dashboard on a Sunday, says up to two good things, and is gone when it is
+ * put away. Switching that on for everyone is not the same act as letting an app tap someone on the
+ * shoulder, and a feature nobody knows to switch on is a feature nobody has. It is still a switch in
+ * settings, and nothing overrides it being off.
+ *
+ * Kept apart from `Prefs` so that nothing about notifications can touch it, and it cannot touch them.
+ */
+const WEEKLY_KEY = 'momexe:weekly';
+
+export interface WeeklyPrefs {
+	on: boolean;
+	/** the week, as its last day, whose note was put away, so it does not come back on a reload */
+	dismissed: string | null;
+}
+
+export const DEFAULT_WEEKLY: WeeklyPrefs = { on: true, dismissed: null };
+
+export function loadWeekly(store: KV | null = defaultStore()): WeeklyPrefs {
+	if (!store) return DEFAULT_WEEKLY;
+	try {
+		const raw = store.getItem(WEEKLY_KEY);
+		const parsed = raw ? (JSON.parse(raw) as Record<string, unknown> | null) : null;
+		const dismissed = parsed?.['dismissed'];
+		return {
+			// only a plain false turns it off, so a damaged value falls back to the default rather than guessing
+			on: parsed?.['on'] !== false,
+			dismissed: typeof dismissed === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dismissed) ? dismissed : null
+		};
+	} catch {
+		return DEFAULT_WEEKLY;
+	}
+}
+
+export function saveWeekly(prefs: WeeklyPrefs, store: KV | null = defaultStore()): void {
+	if (!store) return;
+	try {
+		store.setItem(WEEKLY_KEY, JSON.stringify({ on: prefs.on !== false, dismissed: prefs.dismissed ?? null }));
+	} catch {
+		/* full or blocked: the choice lasts until the page is closed */
+	}
+}
+
+export function setWeeklyOn(on: boolean, store: KV | null = defaultStore()): WeeklyPrefs {
+	const next: WeeklyPrefs = { ...loadWeekly(store), on };
+	saveWeekly(next, store);
+	return next;
+}
+
+/** Puts this week's note away. Switching it off and on again does not bring it back; the next Sunday does. */
+export function dismissWeek(week: string, store: KV | null = defaultStore()): WeeklyPrefs {
+	const next: WeeklyPrefs = { ...loadWeekly(store), dismissed: week };
+	saveWeekly(next, store);
+	return next;
+}
