@@ -1,4 +1,5 @@
 import type { ContextPayload } from '../engine/context';
+import { MAX_NOTE_CHARS, type HomeFacts, type Language, type Relation } from '../engine/home-text';
 import { scrubText } from '../engine/scrub';
 import { renderMoves } from './dialogue';
 
@@ -443,6 +444,70 @@ export function parseClassification(text: string): 'chat' | 'plan' | null {
 	const raw = text.match(/"intent"\s*:\s*"(chat|plan)"/);
 	if (raw) return raw[1] as 'chat' | 'plan';
 	return /\bchat\b/i.test(text) ? 'chat' : /\bplan\b/i.test(text) ? 'plan' : null;
+}
+
+/**
+ * The prompt for a text to someone back home (`$lib/llm/home-text`).
+ *
+ * The one prompt in the app where she is not the speaker. Everything else has her answer the student;
+ * this has the model write what the student will send to their own mum, so it carries none of her
+ * voice, none of the dialogue corpus and none of the planning rules. That is also why it is tiny: it is
+ * a few hundred tokens against the nine thousand of the one-shot, so a draft comes back in a second or
+ * two instead of waiting on the model to read the whole of her.
+ *
+ * It is pinned byte for byte at the edge like the others (`_shared/prompt.ts`, via `npm run sync-edge`),
+ * and the shape of the one user message that goes with it is pinned too, so a caller can reach the
+ * model as a drafter of short messages and not as anything else. Change a character here and run the
+ * sync, or a deployed function refuses every draft from the current app.
+ */
+export const DRAFT_SYSTEM_PROMPT = `You write one short text message for a young adult to send to someone back home. You are not replying to the student and you are not giving advice: you are drafting the message they will send, in their own voice, in the first person.
+
+The input is JSON: {"relation": ..., "language": ..., "facts": {...}, "note": ...}
+- relation is who it goes to: mum, dad, parents (both of them), sibling, grandparent, or home (someone back home).
+- language is "english", or "hinglish": Hindi written in the Roman alphabet, mixed with English the way people really text. In hinglish, choose wording that does not reveal the writer's gender, such as "maine khana kha liya" rather than "main kha raha hoon".
+- facts is good news about the student's day. You MAY mention at most one of them, lightly, and only if it fits. Never state a fact that is not listed. Never invent plans, places, food, people, names or numbers.
+- note, when it is not null, is something the student wants to say. Work it in, in their voice, and keep what they meant.
+
+Write it like a text, not a letter:
+- 20 to 280 characters, one to three short sentences. lowercase is fine. no emoji.
+- warm, specific and unforced. The aim is that they write back or pick up the phone, so end on a small real question or an easy invitation to talk. No lecture, no guilt, no apology for not calling more.
+- no greeting such as "Dear", no sign-off, no name, no placeholder like [name].
+- never mention an app, an assistant, a coach, a model or an AI.
+
+Output the message text and nothing else: no quotation marks around it, no label, no explanation, no options, no markdown, no JSON.`;
+
+/**
+ * What a draft is asked for. `note` is the one place free text goes, and that is on purpose: the edge
+ * function triages `note` for every call kind, so keeping the student's own words in exactly that
+ * field means the abuse gate covers them without a second code path.
+ */
+export interface DraftRequest {
+	relation: Relation;
+	language: Language;
+	facts: HomeFacts;
+	note: string | null;
+}
+
+/** The student's own line, cleaned for the model: scrubbed like every note, one line, and held to its cap. */
+export function draftNote(raw: string | null | undefined): string | null {
+	if (!raw) return null;
+	const line = scrubText(raw).replace(/\s+/g, ' ').trim().slice(0, MAX_NOTE_CHARS).trim();
+	return line.length > 0 ? line : null;
+}
+
+export function buildDraftMessages(req: DraftRequest): { role: string; content: string }[] {
+	return [
+		{ role: 'system', content: DRAFT_SYSTEM_PROMPT },
+		{
+			role: 'user',
+			content: JSON.stringify({
+				relation: req.relation,
+				language: req.language,
+				facts: req.facts,
+				note: draftNote(req.note)
+			})
+		}
+	];
 }
 
 export function buildOneShotMessages(

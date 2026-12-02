@@ -18,7 +18,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { CANONICAL_ONE_SHOT_SYSTEM, CLASSIFY_SYSTEM_PROMPT } from '../src/lib/llm/prompt';
+import { CANONICAL_ONE_SHOT_SYSTEM, CLASSIFY_SYSTEM_PROMPT, DRAFT_SYSTEM_PROMPT } from '../src/lib/llm/prompt';
 
 export const ROOT = resolve(import.meta.dirname, '..');
 
@@ -55,6 +55,8 @@ export function renderPrompt(): string {
 		`export const CANONICAL_ONE_SHOT_SYSTEM: { role: string; content: string }[] = ${JSON.stringify(CANONICAL_ONE_SHOT_SYSTEM, null, '\t')};`,
 		'',
 		`export const CLASSIFY_SYSTEM_PROMPT: string = ${JSON.stringify(CLASSIFY_SYSTEM_PROMPT)};`,
+		'',
+		`export const DRAFT_SYSTEM_PROMPT: string = ${JSON.stringify(DRAFT_SYSTEM_PROMPT)};`,
 		''
 	].join('\n');
 }

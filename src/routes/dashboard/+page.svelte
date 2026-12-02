@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { onMount, untrack } from 'svelte';
 	import History from 'lucide-svelte/icons/history';
+	import House from 'lucide-svelte/icons/house';
 	import Settings from 'lucide-svelte/icons/settings';
 	import LogOut from 'lucide-svelte/icons/log-out';
 	import type { Checkin, Message, Plan, PlanBlock, Profile } from '$lib/storage/types';
@@ -23,6 +24,7 @@
 	import { daysAgoLocalDate, localDateInTz } from '$lib/engine/time';
 	import { sketchFor, sketchIsStale } from '$lib/engine/sketch';
 	import { marksFromFollowups } from '$lib/engine/marks';
+	import { homeFacts } from '$lib/engine/home-text';
 import {
 	DIGEST_BATCH,
 	DIGEST_WEEKS,
@@ -38,6 +40,7 @@ import SleepWidget from '$lib/components/SleepWidget.svelte';
 import MealsWidget from '$lib/components/MealsWidget.svelte';
 import DayShape from '$lib/components/DayShape.svelte';
 import CatVisit from '$lib/components/CatVisit.svelte';
+	import HomeTextDialog from '$lib/components/HomeTextDialog.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import Timeline from '$lib/components/Timeline.svelte';
 	import SleepStrip from '$lib/components/SleepStrip.svelte';
@@ -69,6 +72,8 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 	 */
 	let sessionId = $state(newVisitId());
 	let chatOpen = $state(false);
+	/** the text-home dialog: from the header, a social block, the cat, or a link to /dashboard?home=1 */
+	let homeOpen = $state(false);
 	/** signing out is easy to do by accident from a row of small icon buttons */
 	let askSignOut = $state(false);
 	let now = $state(new Date());
@@ -81,6 +86,8 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 	const isDemo = session?.demo === true;
 	const today = $derived(profile ? localDateInTz(profile.timezone, now) : '');
 	const todayCheckin = $derived(checkins.find((c) => c.local_date === today) ?? null);
+	/** the good news in today's check-in, which is all the text-home draft is ever shown of it */
+	const todayGoodNews = $derived(homeFacts(todayCheckin));
 
 	/**
 	 * Only this visit's lines, so reopening the app opens an empty conversation. `messages` still
@@ -165,12 +172,24 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 			}
 			profile = p;
 			await refresh();
+			openHomeFromLink();
 		} finally {
 			// loading is cleared whatever happens above. one rejected read used to leave the page on
 			// its skeleton forever, which looks exactly like the app is still thinking
 			loading = false;
 		}
 	});
+
+	/**
+	 * `/dashboard?home=1` opens the text-home dialog, which is what a link to it from anywhere else (a
+	 * nudge, a message, a bookmark) points at. The parameter is dropped once it has done its job, so a
+	 * reload does not open it again.
+	 */
+	function openHomeFromLink(): void {
+		if (new URLSearchParams(window.location.search).get('home') !== '1') return;
+		homeOpen = true;
+		void goto('/dashboard', { replaceState: true, noScroll: true, keepFocus: true });
+	}
 
 	/**
 	 * Each read degrades on its own. The dashboard is assembled from four separate calls, and if
@@ -622,7 +641,7 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 {#if loading}
 	<DashboardSkeleton />
 {:else if profile}
-<CatVisit />
+<CatVisit ontext={() => (homeOpen = true)} />
 	<div
 		class="mx-auto w-[min(1180px,calc(100%-1.5rem))] py-6
 			xl:grid xl:grid-cols-[240px_minmax(0,880px)_240px] xl:gap-8 xl:items-start h-full"
@@ -672,6 +691,14 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 					<p class="text-[11px] font-bold text-mute">hi {profile.display_name || 'beta'}</p>
 				</div>
 				<div class="flex items-center gap-2">
+					<button
+						type="button"
+						class="btn !rounded-full p-2.5"
+						title="text home"
+						aria-label="text home"
+						onclick={() => (homeOpen = true)}
+					><House class="w-4 h-4" /></button
+					>
 					<a href="/history" class="btn !rounded-full p-2.5" title="plan history"><History class="w-4 h-4" /></a>
 					<a href="/settings" class="btn !rounded-full p-2.5" title="settings"><Settings class="w-4 h-4" /></a>
 					<button
@@ -696,13 +723,13 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 
 			{#if plan}
 				<div class="plan-in">
-					<Timeline {plan} {now} tz={profile.timezone} {marks} {busy} {waited} onmark={markBlock} situation={situOf(profile.situation)} />
+					<Timeline {plan} {now} tz={profile.timezone} {marks} {busy} {waited} onmark={markBlock} ontext={() => (homeOpen = true)} situation={situOf(profile.situation)} />
 				</div>
 			{:else if sketch}
 				<!-- a draft of the day, drawn in code, so there is something to read while the model works.
 				     it has no marks to give and is never saved; the real plan replaces it (engine/sketch.ts) -->
 				<div class="plan-in">
-					<Timeline plan={sketch} {now} tz={profile.timezone} marks={{}} {busy} {waited} onmark={markBlock} situation={situOf(profile.situation)} />
+					<Timeline plan={sketch} {now} tz={profile.timezone} marks={{}} {busy} {waited} onmark={markBlock} ontext={() => (homeOpen = true)} situation={situOf(profile.situation)} />
 				</div>
 			{:else if busy}
 				<PlanSkeleton
@@ -752,6 +779,8 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		onsubmit={submitChat}
 		onclose={closeChat}
 	/>
+
+	<HomeTextDialog open={homeOpen} onclose={() => (homeOpen = false)} facts={todayGoodNews} />
 
 	<ConfirmDialog
 		open={askSignOut}

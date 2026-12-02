@@ -6,6 +6,7 @@
 	import X from 'lucide-svelte/icons/x';
 	import LoaderCircle from 'lucide-svelte/icons/loader-circle';
 	import ListTree from 'lucide-svelte/icons/list-tree';
+	import MessageCircle from 'lucide-svelte/icons/message-circle';
 	import type { Plan, PlanBlock, Situation } from '$lib/storage/types';
 	import { FLAG_LABEL, type Flag } from '$lib/engine/actions';
 	import { actionLabel } from '$lib/engine/situation-words';
@@ -24,6 +25,7 @@
 		busy = false,
 		waited = 0,
 		onmark,
+		ontext,
 		situation = undefined
 	}: {
 		plan: Plan;
@@ -34,6 +36,8 @@
 		/** seconds the current model call has been running, shown while a sketch stands in for the plan */
 		waited?: number;
 		onmark: (block: PlanBlock, followed: 'yes' | 'no') => void;
+		/** opens the text-home dialog, offered on social blocks */
+		ontext?: () => void;
 		situation?: Situation;
 	} = $props();
 
@@ -262,6 +266,15 @@
 							{showWhy ? 'hide why' : 'why?'}
 						</button>
 					{/if}
+					{#if ontext && current.block.action === 'social_time'}
+						<button
+							type="button"
+							class="text-[11px] font-black uppercase tracking-widest text-ink/40 hover:text-ink cursor-pointer ml-1 flex items-center gap-1"
+							onclick={ontext}
+						>
+							<MessageCircle class="w-3.5 h-3.5" /> text home
+						</button>
+					{/if}
 				</div>
 			</div>
 		{/if}
@@ -305,6 +318,7 @@
 							minutesLeft={c.minutesLeft}
 							mark={marks[refOf(c.block)] ?? null}
 							onmark={sketch ? undefined : (f) => onmark(c.block, f)}
+							{ontext}
 							situation={situation}
 						/>
 					{/each}

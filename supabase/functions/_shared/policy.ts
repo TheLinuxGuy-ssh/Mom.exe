@@ -12,13 +12,15 @@ export interface Msg {
 }
 
 /** What the call is, in the vocabulary of `usage_events.kind`. */
-export type CallKind = 'oneshot' | 'classify' | 'repair';
+export type CallKind = 'oneshot' | 'classify' | 'repair' | 'draft';
 
 export interface Pins {
 	/** the exact system messages of the one-shot prompt, in order */
 	oneShot: Msg[];
 	/** the router's single system message */
 	classifier: string;
+	/** the single system message of the text-home drafter */
+	draft: string;
 }
 
 /** A repair retry appends one assistant and one user message. Two rounds is the most the app does. */
@@ -27,11 +29,12 @@ const MAX_REPAIR_ROUNDS = 2;
 /**
  * Names the call, or returns null when it is not a call this app would make.
  *
- * The hosted client only ever sends one of three shapes: the router prompt plus one user message,
- * the one-shot system block plus one user message, or that same call with repair turns appended.
- * Pinning the system block byte for byte means a signed-in user who profiles the endpoint can reach
- * the model as Mom.exe and never with a system prompt of their own, which is the difference between
- * a coach and a free general-purpose model billed to the operator's key.
+ * The hosted client only ever sends one of four shapes: the router prompt plus one user message,
+ * the one-shot system block plus one user message, that same call with repair turns appended, or the
+ * drafter's prompt plus one user message of a fixed shape (`parseDraftRequest`). Pinning the system
+ * block byte for byte means a signed-in user who profiles the endpoint can reach the model as Mom.exe
+ * and never with a system prompt of their own, which is the difference between a coach and a free
+ * general-purpose model billed to the operator's key.
  */
 export function classifyCall(messages: Msg[], pins: Pins): CallKind | null {
 	let i = 0;
@@ -47,6 +50,13 @@ export function classifyCall(messages: Msg[], pins: Pins): CallKind | null {
 		return rest.length === 1 ? 'classify' : null;
 	}
 
+	if (system.length === 1 && system[0]!.content === pins.draft) {
+		// One question and one answer: a text has nothing to repair. The question's shape is pinned as
+		// well as the prompt, because the abuse gate reads `note` and nothing else, so free text anywhere
+		// but there would be free text the gate never sees.
+		return rest.length === 1 && parseDraftRequest(rest[0]!.content) !== null ? 'draft' : null;
+	}
+
 	const matchesOneShot =
 		system.length === pins.oneShot.length && system.every((m, n) => m.content === pins.oneShot[n]!.content);
 	if (!matchesOneShot) return null;
@@ -60,6 +70,96 @@ export function classifyCall(messages: Msg[], pins: Pins): CallKind | null {
 		if (pairs[n]!.role !== (n % 2 === 0 ? 'assistant' : 'user')) return null;
 	}
 	return 'repair';
+}
+
+/** The words a draft request may use. Copies of the app's (`engine/home-text.ts`); a test holds the two together. */
+export const DRAFT_RELATIONS = ['mum', 'dad', 'parents', 'sibling', 'grandparent', 'home'] as const;
+export const DRAFT_LANGUAGES = ['english', 'hinglish'] as const;
+export const DRAFT_MEALS = ['breakfast', 'lunch', 'snack', 'dinner'] as const;
+export const DRAFT_FEELINGS = ['okay', 'great'] as const;
+
+/** The app sends at most 140 characters of the student's own line; this leaves room and no more. */
+export const DRAFT_NOTE_MAX = 200;
+
+/**
+ * The most a draft may ask the model to write. A text is under 280 characters, so even with the
+ * model thinking first this is generous; it is a ceiling for a caller who is not the app, because a
+ * pinned prompt on a cheap call is the one place a client-chosen `max_tokens` would be the whole
+ * bill.
+ */
+export const DRAFT_MAX_TOKENS = 600;
+
+export interface ParsedDraft {
+	relation: (typeof DRAFT_RELATIONS)[number];
+	language: (typeof DRAFT_LANGUAGES)[number];
+	facts: {
+		slept_hours?: number;
+		ate?: (typeof DRAFT_MEALS)[number][];
+		feeling?: (typeof DRAFT_FEELINGS)[number];
+	};
+	note: string | null;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function oneOf<T extends string>(list: readonly T[], value: unknown): value is T {
+	return typeof value === 'string' && (list as readonly string[]).includes(value);
+}
+
+/**
+ * The question a draft asks, or null when it is anything else.
+ *
+ * Strict on purpose: exactly the four keys the app sends or fewer, every value from a short list or a
+ * bounded number, and the one piece of free text capped. A key that is not one of ours is refused
+ * rather than ignored, because an ignored key is a place to put words the gate never reads.
+ */
+export function parseDraftRequest(content: string): ParsedDraft | null {
+	let raw: unknown;
+	try {
+		raw = JSON.parse(content);
+	} catch {
+		return null;
+	}
+	if (!isRecord(raw)) return null;
+	if (Object.keys(raw).some((k) => !['relation', 'language', 'facts', 'note'].includes(k))) return null;
+
+	const { relation, language, facts, note } = raw;
+	if (!oneOf(DRAFT_RELATIONS, relation) || !oneOf(DRAFT_LANGUAGES, language)) return null;
+
+	const parsedFacts: ParsedDraft['facts'] = {};
+	if (facts !== undefined) {
+		if (!isRecord(facts)) return null;
+		if (Object.keys(facts).some((k) => !['slept_hours', 'ate', 'feeling'].includes(k))) return null;
+		if (facts['slept_hours'] !== undefined) {
+			const hours = facts['slept_hours'];
+			if (typeof hours !== 'number' || !Number.isFinite(hours) || hours < 0 || hours > 24) return null;
+			parsedFacts.slept_hours = hours;
+		}
+		if (facts['ate'] !== undefined) {
+			const ate = facts['ate'];
+			if (!Array.isArray(ate) || ate.length > DRAFT_MEALS.length) return null;
+			if (!ate.every((m) => oneOf(DRAFT_MEALS, m)) || new Set(ate).size !== ate.length) return null;
+			parsedFacts.ate = ate as (typeof DRAFT_MEALS)[number][];
+		}
+		if (facts['feeling'] !== undefined) {
+			if (!oneOf(DRAFT_FEELINGS, facts['feeling'])) return null;
+			parsedFacts.feeling = facts['feeling'];
+		}
+	}
+
+	if (note !== undefined && note !== null && (typeof note !== 'string' || note.length > DRAFT_NOTE_MAX)) return null;
+
+	return {
+		relation,
+		language,
+		facts: parsedFacts,
+		note: typeof note === 'string' && note.trim().length > 0 ? note : null
+	};
+}
+
+/** Whether a draft's `max_tokens` is one the app could have sent. Absent is fine: the function fills in its own. */
+export function draftWithinBounds(maxTokens: number | undefined): boolean {
+	return maxTokens === undefined || maxTokens <= DRAFT_MAX_TOKENS;
 }
 
 /**

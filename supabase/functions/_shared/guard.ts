@@ -146,6 +146,25 @@ export function validateMomProse(text: string): ProseCheck {
 }
 
 /**
+ * The same gate for a text the student is about to send to their own family, which is not her voice.
+ *
+ * Two of `validateMomProse`'s three checks carry over unchanged: a message that leaks instruction
+ * framing or turns out to be a code listing is wrong whoever is meant to be saying it. The third does
+ * not. "let me know if you need anything" and "feel free to call" are service-desk framing in her
+ * mouth, and perfectly ordinary in a text from a student to a parent, so refusing them would throw
+ * away good drafts for a rule that was written about someone else.
+ */
+export function validateDraftText(text: string): ProseCheck {
+	const trimmed = text.trim();
+	if (trimmed.length < 8) return { ok: true };
+	const leak = LEAK_PATTERNS.find((re) => re.test(trimmed));
+	if (leak) return { ok: false, reason: 'draft leaks instruction framing' };
+	const code = CODE_PATTERNS.find((re) => re.test(trimmed));
+	if (code) return { ok: false, reason: 'draft carries code or a tutorial, not a text' };
+	return { ok: true };
+}
+
+/**
  * The canned in-character replies, one pool per triage verdict. Every line holds a "mum move"
  * (an opener, an order, or a private noun) so it passes the existing voice detector as hers.
  * Lines must contain no meta vocabulary — the live abuse suite asserts this about this list too.
