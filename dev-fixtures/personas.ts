@@ -205,10 +205,6 @@ export async function seedPersona(storage: Storage, userId: string, key: string)
 	if (!persona) return;
 	const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const { profile, checkins } = persona.build(tz);
-	await storage.saveProfile(userId, profile);
-	for (const c of checkins) {
-		await storage.upsertCheckin(userId, c);
-	}
 
 	// Seed a plan too. Without one the dashboard has a timeline with nothing in it and an
 	// empty day-shape widget, so a demo account looks broken rather than populated.
@@ -225,14 +221,25 @@ export async function seedPersona(storage: Storage, userId: string, key: string)
 	const stats = computeStats(stored, [], tz, today);
 	const output = demoPlan(fullProfile, now);
 
-	await storage.savePlan(userId, {
-		local_date: today,
-		as_of: new Date().toISOString(),
-		context_snapshot: { seeded: true },
-		output,
-		basis: basisFor(stats.known_days_of_last_14),
-		model_id: 'template',
-		fallback_reason: null,
-		supersedes_plan_id: null
-	});
+	// None of these writes depends on another, so they go out together. One at a time, a ten day
+	// persona was a dozen sequential round trips to Supabase, which was most of the wait on the demo
+	// page. (LocalStorage does its work synchronously under its async signatures, so there is no
+	// interleaving to worry about there either.)
+	await Promise.all([
+		storage.saveProfile(userId, profile),
+		...checkins.map((c) => storage.upsertCheckin(userId, c)),
+		storage.savePlan(userId, {
+			local_date: today,
+			as_of: new Date().toISOString(),
+			context_snapshot: { seeded: true },
+			output,
+			basis: basisFor(stats.known_days_of_last_14),
+			model_id: 'template',
+			// The timeline prints this after "planned in code, not by the model.". Left empty it falls
+			// back to "the model was unreachable", which is false here and is the first thing a demo
+			// visitor would read.
+			fallback_reason: 'a starter day so there is something to look at. write her a note and she plans it for real.',
+			supersedes_plan_id: null
+		})
+	]);
 }

@@ -36,6 +36,27 @@ export async function sendOtp(email: string): Promise<void> {
 	if (error) throw new Error(error.message);
 }
 
+/**
+ * Signs in as a throwaway demo user, no email involved. Supabase makes a real auth user with
+ * `is_anonymous` set, which is what lets the model endpoint recognise it and hold it to the demo
+ * caps. Needs "Allow anonymous sign-ins" turned on under Authentication in the Supabase dashboard,
+ * and says so in the error when it is not, because that is the one setup step that is easy to miss.
+ */
+export async function signInAnon(): Promise<string> {
+	const supabase = getSupabase();
+	if (!supabase) throw new Error('supabase not configured');
+	const { data, error } = await supabase.auth.signInAnonymously();
+	if (error || !data.user) {
+		const reason = error?.message ?? 'no user returned';
+		throw new Error(
+			/anonymous/i.test(reason)
+				? 'anonymous sign-ins are switched off for this project. enable "Allow anonymous sign-ins" in Supabase, Authentication.'
+				: reason
+		);
+	}
+	return data.user.id;
+}
+
 export async function verifyOtpEmail(email: string, token: string): Promise<string> {
 	const supabase = getSupabase();
 	if (!supabase) throw new Error('supabase not configured');

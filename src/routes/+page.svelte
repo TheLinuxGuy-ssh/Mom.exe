@@ -7,6 +7,7 @@
 	import { getSession } from '$lib/auth/session';
 
 	const REPO_URL = 'https://github.com/thelinuxguy-ssh/mom.exe';
+	const signedIn = getSession() !== null;
 </script>
 
 <svelte:head>
@@ -43,7 +44,15 @@
 			>
 				Check in with Mom <ArrowRight class="w-4 h-4" />
 			</button>
-			<!-- <span class="text-sm font-black text-brown">no login needed in local mode</span> -->
+			{#if !signedIn}
+				<!-- a stranger should be able to see what this does before handing over an email -->
+				<a
+					href="/demo"
+					class="btn !rounded-full px-6 py-4 text-sm font-black uppercase tracking-wide flex items-center gap-2"
+				>
+					Try a demo, no email
+				</a>
+			{/if}
 		</div>
 
 		<div class="flex flex-wrap gap-2 mt-6 text-[11px] font-extrabold uppercase tracking-wide text-ink/70">

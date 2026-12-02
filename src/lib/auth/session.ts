@@ -2,6 +2,12 @@ export interface Session {
 	userId: string;
 	email: string | null;
 	mode: 'local' | 'supabase';
+	/**
+	 * A throwaway account made by the one-tap demo (`/demo`): an anonymous Supabase user in hosted
+	 * mode, a fixed local id otherwise. Everything in it is made up, it cannot be signed back into,
+	 * and it is held to smaller model caps. Absent on a real account, so older sessions read as real.
+	 */
+	demo?: boolean;
 }
 
 const LS_KEY = 'momexe:session';
