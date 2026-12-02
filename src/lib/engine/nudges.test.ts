@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	DEFAULT_NUDGE_PREFS,
 	DEFAULT_WIND_DOWN_MIN,
@@ -11,12 +11,14 @@ import {
 	NUDGE_TITLE,
 	WIND_DOWN_GRACE_MIN,
 	dueNudges,
+	localClock,
 	normalizePrefs,
 	nudgeBody,
 	nudgeId,
 	type NudgeInput,
 	type NudgePrefs
 } from './nudges';
+import { localDateInTz, nowMinutesInTz } from './time';
 import { deScorekeep } from '../llm/dialogue';
 import { validateMomProse } from '../llm/guard';
 
@@ -392,6 +394,116 @@ describe('what she says', () => {
 
 	it('does not ask for more than a small thing', () => {
 		for (const { line } of lines) expect(line, line).not.toMatch(/\bevery\b|\ball\b|\bmust\b|\bhave to\b/i);
+	});
+});
+
+describe('localClock: the same clock the app reads, without importing it', () => {
+	const ZONES = [
+		'UTC',
+		'Asia/Kolkata',
+		'America/New_York',
+		'Europe/London',
+		'Pacific/Auckland',
+		'Australia/Lord_Howe', // a thirty minute daylight saving shift
+		'Asia/Kathmandu', // +05:45
+		'America/St_Johns' // -03:30, with daylight saving
+	];
+
+	it('agrees with engine/time.ts at every half hour around each daylight saving change of 2026', () => {
+		// one window around each of: US spring forward, EU spring forward, Lord Howe spring forward,
+		// US fall back. A mistake in the hour a clock skips or repeats lives in exactly these
+		const starts = ['2026-03-07T00:00:00Z', '2026-03-28T00:00:00Z', '2026-10-03T00:00:00Z', '2026-10-31T00:00:00Z'];
+		let compared = 0;
+		for (const start of starts) {
+			for (let step = 0; step < 3 * 48; step++) {
+				const now = new Date(Date.parse(start) + step * 30 * 60_000);
+				for (const tz of ZONES) {
+					const mine = localClock(tz, now);
+					const app = { date: localDateInTz(tz, now), minutes: nowMinutesInTz(tz, now) };
+					expect(mine, `${tz} at ${now.toISOString()}`).toEqual(app);
+					compared++;
+				}
+			}
+		}
+		expect(compared).toBe(4 * 3 * 48 * ZONES.length);
+	});
+
+	it('rolls the date at the student\'s midnight, not at UTC midnight', () => {
+		expect(localClock('Asia/Kolkata', new Date('2026-03-10T18:29:00Z'))).toEqual({ date: '2026-03-10', minutes: 23 * 60 + 59 });
+		expect(localClock('Asia/Kolkata', new Date('2026-03-10T18:30:00Z'))).toEqual({ date: '2026-03-11', minutes: 0 });
+		expect(localClock('America/New_York', new Date('2026-03-10T04:00:00Z'))).toEqual({ date: '2026-03-10', minutes: 0 });
+	});
+
+	it('rolls the year', () => {
+		expect(localClock('Asia/Kolkata', new Date('2026-12-31T20:00:00Z'))).toEqual({ date: '2027-01-01', minutes: 90 });
+	});
+
+	it('skips the hour a clock springs over and repeats the one it falls back through', () => {
+		const ny = (iso: string) => localClock('America/New_York', new Date(iso));
+		expect(ny('2026-03-08T06:59:00Z')).toEqual({ date: '2026-03-08', minutes: 60 + 59 }); // 01:59 EST
+		expect(ny('2026-03-08T07:00:00Z')).toEqual({ date: '2026-03-08', minutes: 3 * 60 }); // 03:00 EDT
+		expect(ny('2026-11-01T05:30:00Z')).toEqual({ date: '2026-11-01', minutes: 90 }); // 01:30 EDT
+		expect(ny('2026-11-01T06:30:00Z')).toEqual({ date: '2026-11-01', minutes: 90 }); // 01:30 EST, again
+	});
+
+	it('is never 24:00: the hour after midnight is 0, and a day is 0 to 1439 minutes', () => {
+		for (const tz of ZONES) {
+			for (let step = 0; step < 48 * 7; step++) {
+				const { minutes } = localClock(tz, new Date(Date.parse('2026-06-01T00:00:00Z') + step * 30 * 60_000));
+				expect(minutes).toBeGreaterThanOrEqual(0);
+				expect(minutes).toBeLessThanOrEqual(1439);
+			}
+		}
+	});
+
+	it('reads a zone it does not know, or no zone at all, as UTC', () => {
+		const now = new Date('2026-03-10T18:30:00Z');
+		const utc = localClock('UTC', now);
+		expect(utc).toEqual({ date: '2026-03-10', minutes: 18 * 60 + 30 });
+		for (const bad of ['Mars/Olympus_Mons', '', '  ', 'asia/kolkata ', undefined, null, 5, {}]) {
+			expect(localClock(bad, now), String(bad)).toEqual(utc);
+		}
+	});
+
+	it('does not fall back to the machine\'s own zone when a profile has none', () => {
+		// the server is in UTC, a laptop running the tests is not, and "no zone" must mean the same on both
+		const before = process.env.TZ;
+		process.env.TZ = 'Asia/Kolkata';
+		try {
+			expect(localClock(undefined, new Date('2026-03-10T18:30:00Z'))).toEqual({ date: '2026-03-10', minutes: 18 * 60 + 30 });
+		} finally {
+			if (before === undefined) delete process.env.TZ;
+			else process.env.TZ = before;
+		}
+	});
+
+	describe('on a runtime that says 24 for the hour after midnight', () => {
+		afterEach(() => vi.restoreAllMocks());
+
+		it('still says 0', () => {
+			const part = (type: string, value: string) => ({ type, value });
+			vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(
+				() =>
+					({
+						formatToParts: () => [
+							part('year', '2026'),
+							part('literal', '-'),
+							part('month', '03'),
+							part('literal', '-'),
+							part('day', '11'),
+							part('literal', ', '),
+							part('hour', '24'),
+							part('literal', ':'),
+							part('minute', '05')
+						]
+					}) as unknown as Intl.DateTimeFormat
+			);
+			expect(localClock('Asia/Kolkata', new Date('2026-03-10T18:35:00Z'))).toEqual({ date: '2026-03-11', minutes: 5 });
+		});
+	});
+
+	it('does not catch an invalid instant: that is a bug in the caller, not in a profile', () => {
+		expect(() => localClock('UTC', new Date('not a date'))).toThrow(RangeError);
 	});
 });
 
