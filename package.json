@@ -16,7 +16,8 @@
     "og": "tsx scripts/render-og.ts",
     "test:student": "tsx scripts/student-test.ts",
     "test:abuse": "tsx scripts/abuse-test.ts",
-    "check-model": "tsx scripts/check-nim.ts"
+    "check-model": "tsx scripts/check-nim.ts",
+    "sync-edge": "tsx scripts/sync-edge.ts"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",

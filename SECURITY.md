@@ -17,6 +17,10 @@ Specifically:
   variable, so it cannot be inlined into the browser bundle.
 - The browser talks to the model only through the Supabase edge function, which requires a signed-in
   user's JWT and drops unknown keys from the payload.
+- That function accepts only the exact system prompts the app sends, so a signed-in account cannot
+  use it as a general-purpose model. It meters every account (hourly and daily caps, `429` past
+  them), refuses to run if it cannot meter, and logs misuse as a hash of the note's first words,
+  never as text.
 - Export and permanent deletion of everything are both available in Settings. Deletion removes
   profiles, check-ins, plans, messages, and weekly digests.
 

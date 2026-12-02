@@ -149,6 +149,12 @@ export async function chat(
 				);
 			}
 			const detail = messageFromBody(resBody, '');
+			// The hosted function answers 429 with a line already written in her voice. It reaches the
+			// person as the reason their plan came from code, so it is passed on as it is rather than
+			// wrapped in "model call failed (429)", which reads like a fault when it is a courtesy.
+			if (res.status === 429) {
+				throw new LLMError(detail || 'that is a lot of notes. give mom a little while, then try again.', 429, detail);
+			}
 			throw new LLMError(
 				detail
 					? `model call failed (${res.status}): ${detail}`

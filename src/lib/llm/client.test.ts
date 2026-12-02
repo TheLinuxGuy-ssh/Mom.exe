@@ -125,6 +125,22 @@ describe('failure surfaces', () => {
 	});
 });
 
+describe('usage limit', () => {
+	it('passes the in-voice 429 line through instead of calling it a model failure', async () => {
+		mockFetch(
+			new Response(
+				JSON.stringify({ error: 'usage limit reached', detail: "that's a lot of notes in an hour. give mom a little while." }),
+				{ status: 429, headers: { 'Content-Type': 'application/json' } }
+			)
+		);
+		const err = await chat(proxyConfig, [{ role: 'user', content: 'hi' }], { authToken: 'jwt' }).catch((e) => e);
+		expect(err).toBeInstanceOf(LLMError);
+		expect((err as LLMError).status).toBe(429);
+		expect((err as LLMError).message).toMatch(/give mom a little while/);
+		expect((err as LLMError).message).not.toMatch(/model call failed/);
+	});
+});
+
 describe('testConnection', () => {
 	it('reports the status code and detail on failure', async () => {
 		mockFetch(new Response(JSON.stringify({ error: 'model key missing' }), { status: 500 }));

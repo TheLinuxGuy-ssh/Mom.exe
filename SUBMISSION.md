@@ -73,7 +73,7 @@ provider key, and I would rather you run it than watch me.
 npm install
 cp .env.example .env      # add NIM_API_KEY and your Supabase values
 npm run dev               # works with no configuration at all
-npm run check-nim         # proves the model answers before you trust anything
+npm run check-model       # proves the model answers before you trust anything
 npm run test:student      # 32 first-person student exchanges through the real pipeline
 npm run eval              # plan validity, medical claims, shame, latency
 ```
