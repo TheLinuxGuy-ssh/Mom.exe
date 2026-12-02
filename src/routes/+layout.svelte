@@ -3,6 +3,7 @@
 	import Toast from '$lib/components/Toast.svelte';
 	import { onMount } from 'svelte';
 	import { touchCatDay } from '$lib/engine/cat-visit';
+	import { registerServiceWorker } from '$lib/pwa/register';
 
 	let { children } = $props();
 
@@ -12,6 +13,7 @@
 	 */
 	onMount(() => {
 		touchCatDay();
+		registerServiceWorker();
 	});
 </script>
 
