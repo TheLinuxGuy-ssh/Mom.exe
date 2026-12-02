@@ -22,6 +22,12 @@
 	 */
 	type Phase = 'waiting' | 'peek' | 'talking' | 'dipping' | 'away' | 'leaving' | 'gone';
 
+	/**
+	 * What she says is "go and talk to her", and the hard part of that is the first sentence. Given a
+	 * way to open the text-home dialog, the cat offers to write it once it has finished saying the idea.
+	 */
+	let { ontext }: { ontext?: () => void } = $props();
+
 	const TYPE_MS = 18;
 
 	/**
@@ -215,6 +221,17 @@
 							<p class="mt-2 border-t border-ink/15 pt-2 text-ink/75">{idea.slice(0, ideaShown)}</p>
 						{/if}
 					</div>
+					{#if ontext && typed >= full.length}
+						<!-- the cat's layer ignores the pointer so it cannot get in the way of the page; this is
+						     the one part of it that has to be tapped -->
+						<button
+							type="button"
+							class="pointer-events-auto mt-2 cursor-pointer font-hand text-[16px] font-bold text-orange underline decoration-2 underline-offset-2"
+							onclick={ontext}
+						>
+							want me to write the first line?
+						</button>
+					{/if}
 				</div>
 			</div>
 		{/if}

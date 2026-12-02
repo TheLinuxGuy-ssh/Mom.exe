@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Check from 'lucide-svelte/icons/check';
+	import MessageCircle from 'lucide-svelte/icons/message-circle';
 	import X from 'lucide-svelte/icons/x';
 	import type { PlanBlock, Situation } from '$lib/storage/types';
 	import { actionLabel } from '$lib/engine/situation-words';
@@ -11,6 +12,7 @@
 		minutesLeft = 0,
 		mark = null,
 		onmark,
+		ontext,
 		situation = undefined
 	}: {
 		block: PlanBlock;
@@ -18,6 +20,8 @@
 		minutesLeft?: number;
 		mark?: 'yes' | 'no' | null;
 		onmark?: (followed: 'yes' | 'no') => void;
+		/** opens the text-home dialog. Offered on a social block, where there is a minute to spare for it */
+		ontext?: () => void;
 		situation?: Situation;
 	} = $props();
 
@@ -50,6 +54,16 @@
 	<p class="mt-2 text-[15px] font-semibold leading-snug">{block.detail}</p>
 	{#if block.why}
 		<p class="mt-1 text-xs font-semibold text-brown">because {block.why}</p>
+	{/if}
+
+	{#if ontext && block.action === 'social_time'}
+		<button
+			type="button"
+			class="mt-3 flex cursor-pointer items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-ink/50 hover:text-ink"
+			onclick={ontext}
+		>
+			<MessageCircle class="h-3.5 w-3.5" /> text home
+		</button>
 	{/if}
 
 	{#if onmark && mark === null}
