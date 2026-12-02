@@ -22,6 +22,7 @@
 	import { scrubText } from '$lib/engine/scrub';
 	import { daysAgoLocalDate, localDateInTz } from '$lib/engine/time';
 	import { sketchFor, sketchIsStale } from '$lib/engine/sketch';
+	import { marksFromFollowups } from '$lib/engine/marks';
 import {
 	DIGEST_BATCH,
 	DIGEST_WEEKS,
@@ -46,6 +47,7 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 	import DashboardSkeleton from '$lib/components/DashboardSkeleton.svelte';
 	import PlanSkeleton from '$lib/components/PlanSkeleton.svelte';
 	import { LONG_TOAST_MS, toast } from '$lib/stores/toast';
+	import { invalidateNudges } from '$lib/nudges/browser';
 
 	let profile = $state<Profile | null>(null);
 	let checkins = $state<Checkin[]>([]);
@@ -185,6 +187,10 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		// before the messages are read, which are slower and nothing to do with it: there should be
 		// no frame in which there is neither a plan nor a draft of one
 		settleSketch();
+		// a meal logged, a new plan, a replan: whatever just happened may change what she should say
+		// next, so what she last read is out of date. (Marking a block is the one change that does not
+		// end in a refresh, and invalidates for itself.)
+		invalidateNudges();
 		messages = await storage.listMessages(session.userId, 200).catch(() => []);
 	}
 
@@ -202,14 +208,9 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		const rows = await getStorage()
 			.listFollowups(session.userId, [planId])
 			.catch(() => []);
-		const map: Record<string, 'yes' | 'no'> = {};
-		for (const r of rows) {
-			// rows come back newest first, so the first row seen for a block is the mark they gave
-			// it last. Assigning unconditionally would let an older row win.
-			if (r.followed === 'na') continue;
-			if (map[r.block_ref] === undefined) map[r.block_ref] = r.followed;
-		}
-		marks = map;
+		// the same reading the nudge scheduler uses, so what is drawn as marked and what she leaves
+		// alone are never two different answers
+		marks = marksFromFollowups(rows);
 	}
 
 	function applyRemoved(
@@ -537,6 +538,9 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 			await getStorage().saveFollowups(session.userId, plan.id, [
 				{ action: block.action, block_ref: ref, followed }
 			]);
+			// she leaves a marked block alone, so what she last read is now wrong. This path does not
+			// go through `refresh`, which is why it has to say so itself.
+			invalidateNudges();
 		} catch {
 			// put it back. leaving the mark on screen told the planner a block was done or skipped
 			// when storage says it never was, and the student could not see that it had not saved

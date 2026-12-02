@@ -7,7 +7,10 @@ const config = {
 	kit: {
 		adapter: adapter({
 			fallback: 'index.html'
-		})
+		}),
+		// The worker is still built from src/service-worker.ts. It is registered by hand, in
+		// production only (src/lib/pwa/register.ts), so `vite dev` is never served from a cache.
+		serviceWorker: { register: false }
 	}
 };
 

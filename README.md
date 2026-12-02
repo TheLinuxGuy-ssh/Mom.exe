@@ -53,6 +53,8 @@ The last line of that is deliberate. The whole reason to build this is to keep s
 
 - **A one-tap demo.** `/demo` lets a stranger pick a made-up week (the night owl, exam week, nine to five, the ghost) and land on a populated dashboard with no email. Hosted, it is an anonymous Supabase account talking to the real model under tighter caps; without Supabase it runs entirely in the browser.
 - **A day on screen while she thinks.** The model takes 9 to 35 seconds, so the dashboard draws a labelled first sketch from the code planner straight away and swaps her plan in when it lands. The sketch is never saved and cannot be marked done.
+- **Installable.** Add it to a home screen and it opens like an app, with no signal too: the shell is cached, and in local mode everything works offline. Hosted, your data and the model still need the network, and she falls back to the code planner when they are not there.
+- **She speaks first, only if you ask.** Two kinds of nudge, both off until you switch them on in settings: a few words before a food window shuts, and one when it is time to wind down. Never about a meal you have already told her about, never while you are meant to be asleep, never more than five a day, and every line is a fixed one in her voice held to the same no-scorekeeping filter as her replies. See [Install it, and let her nudge you](#install-it-and-let-her-nudge-you).
 - **Plans from free text.** Type "couldn't hydrate at 9:30, friends were in" and the remaining day is rescheduled from the current moment, with the missed need folded into a later block.
 - **One input, two intents.** Chatting and planning share the same box. The model classifies the message, and a request to rework the day hands off to the planner automatically.
 - **Memory across weeks.** The last 20 messages are resent verbatim, older history is compressed into weekly digests, so the request stays bounded as the log grows.
@@ -206,6 +208,23 @@ The link path needs no code: the user taps it on the same device, lands back on 
 
 </details>
 
+## Install it, and let her nudge you
+
+**Installing.** In Chrome or Edge, use the install button in the address bar, or the one in settings. On Android, "Add to Home screen" from the menu. On iPhone and iPad it is Share, then Add to Home Screen, and it is not optional if you want notifications: iOS only lets a web page notify once it is installed (16.4 or later). The settings page says which of these applies to the device you are holding.
+
+**What the service worker does, and what it refuses to.** It caches the built app so it opens with no signal, and it shows notifications. It never serves a page from the cache while the network is up, so a new deploy is what you see the next time you open it, and `/service-worker.js` is served `no-cache` so the browser keeps checking for a new one. It only registers in a production build, because a worker caching the app is an afternoon lost to "why did my edit not show up" in `npm run dev`. Icons are drawn from `static/favicon.svg` by `npm run icons`.
+
+**The nudges.** Switched on in settings, and stored on the device rather than in your account, because whether this browser may tap you on the shoulder is a choice about this browser.
+
+| | When | Said |
+| --- | --- | --- |
+| Before a food window shuts | up to half an hour before the mess closes, only for a meal you have not told her about, and not for a block you marked done or skipped | `dinner closes at 21:30. go eat, then do the rest of the night.` |
+| Wind-down | once, when the wind-down in today's plan starts (or 45 minutes before your target bed, when the plan has none) | `wind down time. dim the lights, phone away from the pillow.` |
+
+At most five a day, the same one is never said twice (not even across two tabs), nothing is said inside your sleep block, and a nudge that has missed its window is dropped rather than arriving late. The lines are fixed pools, not model output, for the same reason the cat's are: tone matters more than variety, and a fixed line can be tested against `deScorekeep` and `validateMomProse`, which the tests do.
+
+**How it is delivered, and what that cannot do yet.** While Mom.exe is open, in a tab or as an installed app, the page looks once a minute, and again the moment you come back to it. In front of you it is a toast; in a background tab, or in a window you are not working in, it is a system notification if you have allowed them. A closed app says nothing, and browsers slow a background tab's timers down, so a nudge can be a minute or two late there. Nothing is sent from a server and nothing leaves the device. Reaching a closed app needs Web Push, which is the next step.
+
 ## Model choice, and what was ruled out
 
 This runs `openai/gpt-oss-20b` on NVIDIA NIM, and that was a decision rather than a default. The
@@ -308,14 +327,16 @@ Four decisions worth knowing:
 ```bash
 src/
 ├── lib/
-│   ├── engine/       # pure logic: context, memory, shape, stats, time, scrub
+│   ├── engine/       # pure logic: context, memory, shape, stats, time, scrub, nudges
 │   ├── llm/          # prompt, schema, parser, normalize, client, template fallback
+│   ├── nudges/       # the scheduler that speaks first, and its browser glue
+│   ├── pwa/          # install prompt and the service worker's caching rules
 │   ├── storage/      # Storage interface plus localStorage and Supabase backends
 │   ├── components/   # one Svelte file per surface
 │   └── auth/         # session and Supabase auth helpers
 ├── routes/           # landing, login, onboarding, dashboard, history, settings
 ├── app.css           # design tokens, badges, cards, sticky and whisper notes
-scripts/              # eval, nim check, og render, student persona walkthrough
+scripts/              # eval, nim check, og and icon render, student persona walkthrough
 dev-fixtures/         # four synthetic personas for eval and demo seeding
 supabase/migrations/  # SQL applied by hand in the Supabase SQL editor
 ```
@@ -553,7 +574,8 @@ Link previews read tags from `src/app.html` and never run JavaScript, so the Ope
 - [x] PII scrubbing on every outbound request
 - [x] Voice pass with a ban list for scorekeeper language
 - [x] Desktop widgets for sleep, meals, and day shape
-- [ ] Push notifications for upcoming blocks (proposed, not started)
+- [x] Installable app, with in-app nudges before a meal window shuts and at wind-down
+- [ ] Push notifications while the app is closed (next)
 - [ ] Export conversations as JSON
 - [ ] Weekly digest view in the history tab
 - [ ] Decide whether local inference comes back, and if so where it lives

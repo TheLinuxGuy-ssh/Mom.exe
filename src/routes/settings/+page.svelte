@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import ArrowLeft from 'lucide-svelte/icons/arrow-left';
+	import Bell from 'lucide-svelte/icons/bell';
 	import Download from 'lucide-svelte/icons/download';
 	import Trash2 from 'lucide-svelte/icons/trash-2';
 	import type { Profile } from '$lib/storage/types';
@@ -13,8 +14,34 @@
 	import { toast } from '$lib/stores/toast';
 	import { seedPersona, PERSONAS } from '../../../dev-fixtures/personas';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import Switch from '$lib/components/Switch.svelte';
+	import InstallHint from '$lib/components/InstallHint.svelte';
+	import { loadPrefs, updateNudgePrefs } from '$lib/prefs';
+	import type { NudgePrefs } from '$lib/engine/nudges';
+	import {
+		invalidateNudges,
+		nudgeNow,
+		permissionState,
+		requestPermission,
+		sendTestNudge,
+		type PermissionState
+	} from '$lib/nudges/browser';
 
 	let profile = $state<Profile | null>(null);
+
+	// nudges are a choice about this device, so they live on it (see `$lib/prefs`) and not in the profile
+	let nudgePrefs = $state<NudgePrefs>(loadPrefs().nudges);
+	let permission = $state<PermissionState>('default');
+	let sendingTest = $state(false);
+	const permissionNote = $derived(
+		permission === 'granted'
+			? 'Notifications are allowed on this device, so she can reach you when the app is not in front of you.'
+			: permission === 'denied'
+				? "Notifications are blocked for this site, which you can change in your browser's site settings. She will still speak up while this page is open."
+				: permission === 'unsupported'
+					? "This browser can't show notifications from a web page. She will still speak up while the app is open."
+					: 'Notifications are not allowed yet, so for now she can only speak up while the app is open in front of you.'
+	);
 
 	// the fixed start-of-day field reads differently for a hostel student, an office worker and
 	// somebody with nothing fixed; same stored field underneath (see situation-words).
@@ -31,6 +58,7 @@
 	const busyReason = $derived(seeding !== null ? 'demo data' : wiping ? 'wipe' : null);
 
 	onMount(async () => {
+		permission = permissionState();
 		const session = getSession();
 		if (!session) {
 			goto('/login');
@@ -55,6 +83,8 @@
 		try {
 			const { id: _id, created_at: _c, ...input } = profile;
 			await getStorage().saveProfile(session.userId, input);
+			// meal times and bedtime decide when she speaks up, so what she read is out of date
+			invalidateNudges();
 			toast('profile saved');
 		} catch (err) {
 			console.error(err);
@@ -98,6 +128,7 @@
 		wiping = true;
 		try {
 			await getStorage().deleteAll(session.userId);
+			invalidateNudges();
 			toast('wiped. fresh start.');
 			await goto('/onboarding');
 		} catch (err) {
@@ -113,6 +144,7 @@
 		seeding = key;
 		try {
 			await seedPersona(getStorage(), session.userId, key);
+			invalidateNudges();
 			toast('synthetic history loaded. write her a note to see what she plans.');
 			askSeed = null;
 			await goto('/dashboard');
@@ -125,6 +157,32 @@
 
 	async function gotoOnboarding(): Promise<void> {
 		goto('/onboarding');
+	}
+
+	async function setNudge(kind: keyof NudgePrefs, on: boolean): Promise<void> {
+		nudgePrefs = updateNudgePrefs({ [kind]: on }).nudges;
+		if (!on) return;
+		// asked here, in the click itself: a browser ignores a request that does not come from one,
+		// and remembers the ignoring as a no
+		if (permission === 'default') permission = await requestPermission();
+		// if something is already due they should hear it now, not a minute from now, or it looks broken
+		nudgeNow();
+	}
+
+	async function allowNotifications(): Promise<void> {
+		permission = await requestPermission();
+		nudgeNow();
+	}
+
+	async function sendTest(): Promise<void> {
+		if (sendingTest) return;
+		sendingTest = true;
+		try {
+			// the toast form says it itself; the notification form needs pointing at
+			if ((await sendTestNudge()) === 'system') toast('sent. look for it in your notifications.');
+		} finally {
+			sendingTest = false;
+		}
 	}
 </script>
 
@@ -171,6 +229,41 @@
 	{:else}
 		<p class="text-sm font-bold text-mute">loading profile...</p>
 	{/if}
+
+	<section class="card p-5 space-y-4">
+		<h2 class="font-black uppercase text-sm tracking-widest text-brown">nudges</h2>
+		<p class="text-[11px] font-semibold leading-relaxed text-mute">
+			Mom is quiet unless you ask otherwise, so both of these start off. She will not mention a meal you
+			have already told her about, or anything while you are meant to be asleep, and never more than five
+			a day. While Mom.exe is open she checks once a minute; nothing is sent from a server.
+		</p>
+		<div class="space-y-4">
+			<Switch
+				checked={nudgePrefs.meals}
+				onchange={(on) => void setNudge('meals', on)}
+				label="before a food window shuts"
+				hint="about half an hour before the mess closes, and only for a meal you haven't told her about"
+			/>
+			<Switch
+				checked={nudgePrefs.bedtime}
+				onchange={(on) => void setNudge('bedtime', on)}
+				label="when it is time to wind down"
+				hint="once, when your wind-down starts"
+			/>
+		</div>
+		<InstallHint />
+		<div class="flex flex-wrap items-center gap-2">
+			{#if permission === 'default'}
+				<button type="button" class="btn !rounded-xl !bg-lime px-4 py-2 text-xs flex items-center gap-1.5" onclick={() => void allowNotifications()}>
+					<Bell class="w-3.5 h-3.5" /> allow notifications
+				</button>
+			{/if}
+			<button type="button" class="btn !rounded-xl px-4 py-2 text-xs" disabled={sendingTest} onclick={() => void sendTest()}>
+				{sendingTest ? 'sending...' : 'send me a test'}
+			</button>
+		</div>
+		<p class="text-[11px] font-semibold leading-relaxed text-mute">{permissionNote}</p>
+	</section>
 
 	<section class="card p-5 space-y-4">
 		<div class="flex items-center justify-between gap-3">

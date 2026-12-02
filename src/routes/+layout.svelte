@@ -3,15 +3,29 @@
 	import Toast from '$lib/components/Toast.svelte';
 	import { onMount } from 'svelte';
 	import { touchCatDay } from '$lib/engine/cat-visit';
+	import { registerServiceWorker } from '$lib/pwa/register';
+	import { watchInstall } from '$lib/pwa/install';
+	import { startNudges } from '$lib/nudges/browser';
 
 	let { children } = $props();
 
 	/**
 	 * The cat counts time spent anywhere in the app, not time on the dashboard, so the day's
 	 * first sighting is stamped here rather than in the component that eventually shows it.
+	 *
+	 * Nudges and the install prompt start here for the same reason: she speaks up wherever in the
+	 * app you happen to be, and the browser offers the install once, early, to a page that is
+	 * already listening for it.
 	 */
 	onMount(() => {
 		touchCatDay();
+		registerServiceWorker();
+		const stopInstall = watchInstall();
+		const stopNudges = startNudges();
+		return () => {
+			stopInstall();
+			stopNudges();
+		};
 	});
 </script>
 

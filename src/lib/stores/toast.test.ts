@@ -30,6 +30,14 @@ describe('toast', () => {
 		expect(get(toastStore).show).toBe(false);
 	});
 
+	it('carries the kind it was given, so a nudge is not drawn as a success or a warning', () => {
+		toast('dinner closes at 21:30', 'nudge', LONG_TOAST_MS);
+		expect(get(toastStore)).toEqual({ show: true, msg: 'dinner closes at 21:30', kind: 'nudge' });
+		vi.advanceTimersByTime(LONG_TOAST_MS);
+		// and it is gone, back to the quiet default, not left holding a nudge's colour
+		expect(get(toastStore)).toEqual({ show: false, msg: '', kind: 'ok' });
+	});
+
 	it('is a longer wait than the default, or the argument would not be worth having', () => {
 		expect(LONG_TOAST_MS).toBeGreaterThan(TOAST_MS);
 	});
