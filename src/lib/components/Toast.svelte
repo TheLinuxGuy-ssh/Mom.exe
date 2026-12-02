@@ -6,7 +6,7 @@
 
 {#if $toastStore.show}
 	<div
-		class="fixed left-1/2 bottom-6 z-60 -translate-x-1/2 px-5 py-3 border-[3px] border-ink rounded-full shadow-hard-lg font-extrabold text-sm flex items-center gap-2
+		class="fixed left-1/2 bottom-6 z-60 -translate-x-1/2 w-max max-w-[calc(100vw-2rem)] px-5 py-3 border-[3px] border-ink rounded-[1.75rem] shadow-hard-lg font-extrabold text-sm flex items-center gap-2
 		{$toastStore.kind === 'ok' ? 'bg-lime' : 'bg-yellow'}"
 		role="status"
 	>

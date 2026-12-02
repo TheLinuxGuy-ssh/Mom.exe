@@ -85,6 +85,13 @@ export interface OneShotResult {
 	model_id: string;
 	usedTemplate: boolean;
 	fallbackReason?: string;
+	/**
+	 * The server turned this call away on purpose (a usage cap), as opposed to being unreachable or
+	 * broken. `fallbackReason` is then a line already written in her voice, fit to show as it is, and
+	 * "could not reach the model, try again" would be untrue and would invite the retry she just asked
+	 * the student not to make.
+	 */
+	refused?: boolean;
 }
 
 /**
@@ -640,6 +647,9 @@ async function answer(
 		// one recognised as a request to change the plan, still gets a day written in code rather
 		// than an empty conversation: being told "planned in code" beats being told nothing.
 		const isChatOnly = args.note !== null && !understanding && !advice && !wantsPlan;
+		// a 429 is the hosted function saying no in her own words (a usage cap), which is a different
+		// thing from it being down, and the person is owed the difference
+		const refused = e instanceof LLMError && e.status === 429 ? true : undefined;
 		if (isChatOnly) {
 			return {
 				intent: 'chat',
@@ -650,7 +660,8 @@ async function answer(
 				digest,
 				model_id: 'offline',
 				usedTemplate: true,
-				fallbackReason: e instanceof Error ? e.message : String(e)
+				fallbackReason: e instanceof Error ? e.message : String(e),
+				refused
 			};
 		}
 		return {
@@ -662,7 +673,8 @@ async function answer(
 			digest,
 			model_id: 'template',
 			usedTemplate: true,
-			fallbackReason: e instanceof Error ? e.message : String(e)
+			fallbackReason: e instanceof Error ? e.message : String(e),
+			refused
 		};
 	}
 }

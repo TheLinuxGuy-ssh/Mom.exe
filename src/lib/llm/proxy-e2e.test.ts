@@ -36,6 +36,8 @@ let routerSays = '{"intent":"chat"}';
 let modelSays = '{}';
 /** set to make the upstream NIM call fail, the way a retired model id would */
 let nimFails = false;
+/** set to make the proxy turn calls away the way a usage cap does: 429, with a line in her voice */
+let refusesWith: string | null = null;
 
 function validate(body: Record<string, unknown>): string | null {
 	const model = body['model'];
@@ -85,6 +87,9 @@ beforeAll(async () => {
 
 			const problem = validate(body);
 			if (problem) return send(400, { error: problem });
+
+			// the caps are checked before the provider is called, as in the deployed function
+			if (refusesWith) return send(429, { error: 'usage limit reached', detail: refusesWith });
 
 			if (nimFails) return send(502, { error: 'model call failed', detail: 'model is retired' });
 
@@ -503,6 +508,47 @@ describe('when the proxy or the model refuses, the app says so', () => {
 			const now = nowMinutesInTz(TZ, new Date(`${TODAY}T21:00:00`));
 			const relStart = start >= now ? start : start + 1440;
 			expect(relStart, `${b.action} ${b.start} predates now`).toBeGreaterThanOrEqual(now);
+		}
+	});
+
+	it('keeps a usage cap as her line, for a note and for a plan, and says it was a refusal', async () => {
+		const line = "mom has given out all of today's free advice. come back tomorrow, or sign in with your email.";
+		refusesWith = line;
+		try {
+			const note = await generateFromNote(
+				{ note: 'slept 4 hrs, lab was brutal', context: payload(), profile, stats, today: todayInfo(), authToken: 'jwt' },
+				config()
+			);
+			// a note she would only have chatted about: no plan is invented, and the reason is hers
+			expect(note.intent).toBe('chat');
+			expect(note.advice).toBeNull();
+			expect(note.refused).toBe(true);
+			expect(note.fallbackReason).toBe(line);
+
+			const plan = await generateFromNote(
+				{ note: null, context: payload(), profile, stats, today: todayInfo(), authToken: 'jwt' },
+				config()
+			);
+			expect(plan.usedTemplate).toBe(true);
+			expect(plan.refused).toBe(true);
+			expect(plan.fallbackReason).toBe(line);
+		} finally {
+			refusesWith = null;
+		}
+	});
+
+	it('does not call an outage a refusal: only a cap is one', async () => {
+		nimFails = true;
+		try {
+			const note = await generateFromNote(
+				{ note: 'slept 4 hrs, lab was brutal', context: payload(), profile, stats, today: todayInfo(), authToken: 'jwt' },
+				config()
+			);
+			expect(note.intent).toBe('chat');
+			expect(note.refused).toBeUndefined();
+			expect(note.fallbackReason).toMatch(/502|model call failed/i);
+		} finally {
+			nimFails = false;
 		}
 	});
 

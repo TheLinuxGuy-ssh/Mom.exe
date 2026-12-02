@@ -9,6 +9,7 @@
 	import type { Plan, PlanBlock, Situation } from '$lib/storage/types';
 	import { FLAG_LABEL, type Flag } from '$lib/engine/actions';
 	import { actionLabel } from '$lib/engine/situation-words';
+	import { isSketch, sketchLine } from '$lib/engine/sketch';
 	import { fmtCountdown, hhmmToMin, isCurrentMinute, localDateInTz } from '$lib/engine/time';
 	import StickyNote from './StickyNote.svelte';
 	import BlockCard from './BlockCard.svelte';
@@ -21,6 +22,7 @@
 		tz,
 		marks = {},
 		busy = false,
+		waited = 0,
 		onmark,
 		situation = undefined
 	}: {
@@ -29,9 +31,17 @@
 		tz: string;
 		marks: Record<string, 'yes' | 'no'>;
 		busy?: boolean;
+		/** seconds the current model call has been running, shown while a sketch stands in for the plan */
+		waited?: number;
 		onmark: (block: PlanBlock, followed: 'yes' | 'no') => void;
 		situation?: Situation;
 	} = $props();
+
+	/**
+	 * A sketch is a placeholder drawn in code while the real plan is written (`engine/sketch.ts`).
+	 * It looks like a plan but is not one: nothing about it is saved, so there is nothing to mark.
+	 */
+	const sketch = $derived(isSketch(plan));
 
 	let expanded = $state(true);
 	let showWhy = $state(false);
@@ -83,7 +93,8 @@
 	const nexts = $derived(classified.filter((c) => c.phase === 'next'));
 	const past = $derived(classified.filter((c) => c.phase === 'past'));
 	const doneCount = $derived(past.filter((c) => marks[refOf(c.block)] === 'yes').length);
-	const finished = $derived(!current && nexts.length === 0);
+	// a sketch never reads as a finished day: "0 of 3 done" about a draft would be nonsense
+	const finished = $derived(!sketch && !current && nexts.length === 0);
 	const currentMark = $derived(current ? (marks[refOf(current.block)] ?? null) : null);
 
 	const snapshot = $derived((plan.context_snapshot as { data_quality?: { days_since_last_checkin?: number } }) ?? {});
@@ -99,7 +110,11 @@
 	});
 
 	const replyText = $derived(
-		plan.output.advice ? `${plan.output.advice} ${plan.output.summary}` : plan.output.summary
+		sketch
+			? sketchLine(busy)
+			: plan.output.advice
+				? `${plan.output.advice} ${plan.output.summary}`
+				: plan.output.summary
 	);
 
 	const otherFlags = $derived(plan.output.flags.filter((f) => f !== 'suggest_professional_help'));
@@ -161,14 +176,28 @@
 		</div>
 	{/if}
 
-	{#if busy}
-		<div class="card !rounded-2xl p-5 flex items-center gap-3 !bg-paper/80">
-			<LoaderCircle class="w-5 h-5 animate-spin text-brown" />
-			<p class="text-sm font-black uppercase tracking-wide text-brown">mom is replanning from now...</p>
+	{#if busy && sketch}
+		<div class="space-y-1">
+			<div class="flex items-center gap-3">
+				<LoaderCircle class="w-5 h-5 animate-spin text-brown shrink-0" />
+				<p class="font-black uppercase tracking-wide text-brown text-sm">mom is reading your note... {waited}s</p>
+			</div>
+			<p class="text-[11px] font-bold text-mute leading-snug pl-8">
+				open-weight models think for 10-25s before answering. if it takes too long, i plan in code instead and
+				you still get a real plan.
+			</p>
 		</div>
+	{:else if busy}
+		<!-- the plan on screen stays readable while it is rewritten: a chip says so, and the day is no
+		     longer dimmed to a fifth of itself and left to be squinted at for half a minute -->
+		<p class="chip !bg-yellow/70 !shadow-[2px_2px_0_var(--color-ink)] text-[11px] !py-1 !px-3 w-fit">
+			<LoaderCircle class="w-3.5 h-3.5 animate-spin text-brown" />
+			mom is rearranging the rest of your day
+		</p>
 	{/if}
 
-	<div class="space-y-4 {busy ? 'opacity-20 pointer-events-none' : ''} transition-opacity">
+	<!-- while a sketch is up the buttons are gone rather than disabled, so nothing invites a tap -->
+	<div class="space-y-4 {busy && !sketch ? 'opacity-70 pointer-events-none' : ''} transition-opacity">
 		{#if finished}
 			<div class="card p-6 text-center">
 				<p class="font-display text-2xl">DAY DONE.</p>
@@ -208,7 +237,7 @@
 				{/if}
 
 				<div class="flex items-center gap-2 mt-4 flex-wrap">
-					{#if currentMark === null}
+					{#if currentMark === null && !sketch}
 						<button
 							type="button"
 							class="btn !bg-lime !shadow-[3px_3px_0_var(--color-ink)] !rounded-xl px-4 py-2 text-xs flex items-center gap-1.5"
@@ -275,7 +304,7 @@
 							phase={c.phase === 'current' ? 'current' : 'next'}
 							minutesLeft={c.minutesLeft}
 							mark={marks[refOf(c.block)] ?? null}
-							onmark={(f) => onmark(c.block, f)}
+							onmark={sketch ? undefined : (f) => onmark(c.block, f)}
 							situation={situation}
 						/>
 					{/each}
