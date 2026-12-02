@@ -7,7 +7,7 @@
 <p><strong>Your mom, but as an executable.</strong><br>A wellness coach that plans your day around your real classes or work hours, meal timings, deadlines, and sleep.</p>
 
 <p>
-  <a href="https://github.com/TheLinuxGuy-ssh/Mom.exe/actions"><img alt="Continuous integration status" src="https://img.shields.io/badge/CI-passing-22c55e?style=flat-square&labelColor=0d1117&logo=githubactions&logoColor=white"></a>
+  <a href="https://github.com/TheLinuxGuy-ssh/Mom.exe/actions/workflows/ci.yml"><img alt="Continuous integration status" src="https://img.shields.io/github/actions/workflow/status/TheLinuxGuy-ssh/Mom.exe/ci.yml?branch=main&style=flat-square&labelColor=0d1117&logo=githubactions&logoColor=white&label=CI"></a>
   <a href="https://github.com/TheLinuxGuy-ssh/Mom.exe/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square&labelColor=0d1117&logo=opensourceinitiative&logoColor=white"></a>
   <a href="https://github.com/TheLinuxGuy-ssh/Mom.exe/releases"><img alt="Release: v0.1.0" src="https://img.shields.io/badge/Release-v0.1.0-22c55e?style=flat-square&labelColor=0d1117&logo=github&logoColor=white"></a>
   <a href="https://github.com/TheLinuxGuy-ssh/Mom.exe"><img alt="GitHub stars" src="https://img.shields.io/github/stars/TheLinuxGuy-ssh/Mom.exe?style=flat-square&labelColor=0d1117&logo=github&logoColor=white&color=22c55e"></a>
@@ -86,7 +86,11 @@ The app serves at `http://localhost:5173` and works with no configuration at all
 | `VITE_SUPABASE_URL` | string | none | Supabase project URL. Empty selects local mode. |
 | `VITE_SUPABASE_ANON_KEY` | string | none | Supabase anon key. Safe to ship in the browser bundle. |
 | `VITE_MODEL_ID` | string | `openai/gpt-oss-20b` | Model id forwarded to the edge function. Must be a live id. |
-| `MODEL_API_KEY` | string | none | Server side secret. Never reaches the browser. Read by the edge function and the local dev scripts. |
+| `MODEL_API_KEY` | string | none | Server side secret. Never reaches the browser. Read by the edge function, and by the dev scripts when `NIM_API_KEY` is not set. |
+| `NIM_API_KEY` | string | none | NVIDIA key for the dev scripts (`eval`, `test:student`, `check-model`), so testing does not spend the production budget. When both keys are set the scripts use this one. |
+| `USAGE_LIMIT_HOUR` | string | `60` | Edge function secret. Model calls per account per hour. One note is two to three calls. |
+| `USAGE_LIMIT_DAY` | string | `300` | Edge function secret. Model calls per account per day. |
+| `USAGE_METERING` | string | on | Edge function secret. `off` skips metering, for a private deployment. |
 | `MODEL_BASE_URL` | string | inferred | Provider endpoint. Usually unnecessary: a `gsk_` key means Groq, `nvapi-` means NIM. |
 | `VITE_LLM_TIMING` | string | off | `true` prints elapsed ms, `prompt_tokens` and `cached_tokens` per model call. |
 
@@ -99,8 +103,11 @@ VITE_MODEL_ID=openai/gpt-oss-20b
 # server-side secret: the app never reads this. the Supabase edge function does.
 #   supabase secrets set MODEL_API_KEY=gsk_...
 #   supabase functions deploy plan
-# the local dev scripts read it too: npm run check-model, npm run eval, npm run test:student
 MODEL_API_KEY=
+
+# the dev scripts (npm run check-model, eval, test:student) prefer this one, so iterating on NIM
+# does not spend the production key
+NIM_API_KEY=
 ```
 
 `VITE_*` variables are the only ones Vite inlines into the bundle. That is exactly why `MODEL_API_KEY` must live as a Supabase secret rather than in `.env` on a deployed build.
@@ -116,10 +123,12 @@ MODEL_API_KEY=
 | `npm run build` | Static production build through `adapter-static`. |
 | `npm run preview` | Serves the production build locally. |
 | `npm run check` | Runs `svelte-check` across the project. Zero errors expected. |
-| `npm test` | Vitest suite, currently 469 tests. |
+| `npm test` | Vitest suite, runs with no services and no secrets. |
 | `npm run eval` | Four synthetic personas through the live pipeline, reporting schema validity, no medical claims, no shame, and latency. |
 | `npm run check-model` | Probes NVIDIA NIM and prints `LIVE`, `EOL`, or `NOPE` per model id. |
 | `npm run test:student` | Thirty-two first person exchanges through the real pipeline, checking intent routing, the plan contract, and her voice. Without a key it exercises the fallback path and says so instead of scoring failures. |
+| `npm run sync-edge` | Copies the abuse guard and the exact system prompts into `supabase/functions/_shared/`. Run it after editing `guard.ts` or `prompt.ts`, then redeploy the function. `npm test` fails if the copies are stale. |
+| `npm run test:abuse` | Probes the abuse gate and voice checks against the live pipeline. |
 | `npm run og` | Regenerates `static/og-image.png` from `static/og-image.svg`. |
 
 </details>
@@ -148,10 +157,32 @@ Notes are not re-saved into the message log on every plan, so context stays chea
 ```bash
 supabase link --project-ref <your-ref>
 supabase secrets set MODEL_API_KEY=...
+npm run sync-edge          # only needed if guard.ts or the system prompts changed
 supabase functions deploy plan
 ```
 
-The schema lives in `supabase/migrations/` and is committed: `0001_profiles.sql` for the profile, `0002_messages.sql` for the conversation log, and `0003_message_sessions.sql` for `session_id`. Apply all three by hand in the Supabase SQL editor. They are committed rather than pushed by the CLI on purpose, because a migration that arrives in your database without you choosing it is not a migration anyone should want.
+**What the edge function enforces.** It is the only thing between a signed-in account and your provider quota, so it does more than forward a request. In order, each gate runs before any provider token is spent:
+
+1. **Signed-in user.** The Supabase JWT is verified against `/auth/v1/user`.
+2. **Payload shape.** A zod schema with hard caps on size, message count and `max_tokens`.
+3. **System prompt pinned.** The system messages must match, byte for byte, one of the prompts the app sends (generated into `_shared/prompt.ts`). A caller can reach the model as Mom.exe and never with a prompt of their own, which closes the "free general-purpose model on your key" hole.
+4. **Triage.** Injection attempts, probes about her construction and off-domain asks get an in-character canned line at no cost. They are logged to `abuse_events` as a hash of the first words, never as text.
+5. **Metering.** Each model call is written to `usage_events` before the provider is called. Past 60 calls an hour or 300 a day the function answers `429` with a line in her voice. Both limits are secrets (`USAGE_LIMIT_HOUR`, `USAGE_LIMIT_DAY`). If metering cannot count, it fails closed with `503` rather than running unmetered.
+6. **Her reply.** The `advice` field is checked for leaked instructions, assistant framing and code. A bad reply is swapped for a canned line and logged as `voice_leak`.
+
+The wiring is covered by `src/lib/llm/edge-function.test.ts`, which runs the real handler under Node with `fetch` faked.
+
+The schema lives in `supabase/migrations/` and is committed, and the files are numbered in the order to apply them:
+
+| File | Adds |
+| --- | --- |
+| `0001_base_schema.sql` | `profiles`, `checkins`, `plans`, `followups`, with row level security |
+| `0002_messages.sql` | the conversation log and weekly digests |
+| `0003_message_sessions.sql` | `session_id` on messages |
+| `0004_profile_situation.sql` | the life situation on the profile |
+| `0005_usage_tables.sql` | `usage_events` and `abuse_events`, which the edge function writes |
+
+Apply all five by hand in the Supabase SQL editor, in order. `0001` is idempotent, so it is safe to run on a project that already has those tables; if you are unsure your live schema matches, compare it with `supabase db dump --schema public` first. **Apply `0005` before deploying the function**: metering reads and writes it, and the function refuses to run unmetered. They are committed rather than pushed by the CLI on purpose, because a migration that arrives in your database without you choosing it is not a migration anyone should want.
 
 `session_id` gives one chat session per opening of the app, and a new one when the day rolls over, so the chat box starts empty on a new visit and two chats on the same afternoon are two conversations in the history. It does not shorten her memory: the context engine still reads the last 20 messages across every session.
 
@@ -281,7 +312,7 @@ dev-fixtures/         # four synthetic personas for eval and demo seeding
 supabase/migrations/  # SQL applied by hand in the Supabase SQL editor
 ```
 
-The `engine/` and `llm/` directories import no Svelte, which is what makes the 421 unit tests runnable without a DOM.
+The `engine/` and `llm/` directories import no Svelte, which is what makes the unit tests runnable without a DOM.
 
 ## Deploy to Vercel
 
@@ -375,7 +406,15 @@ npm run check-model
 
 This prints `LIVE`, `EOL`, or `NOPE` per id. As of writing, `openai/gpt-oss-20b` and `moonshotai/kimi-k3` respond, while `meta/llama-3.1-8b-instruct` returns `410 Gone` and several older Qwen, Mistral, and Nemotron ids return `404`.
 
-**3. Are you signed in?** Hosted mode is the proxy, and the proxy requires a Supabase user JWT. In browser local mode there is no token, so the proxy correctly refuses.
+**3. Is it a limit, a pin or metering?** Three responses from the function are deliberate and are not outages.
+
+| Status | Meaning | Fix |
+| --- | --- | --- |
+| `429` | The account used its hourly or daily cap. | Wait, or raise `USAGE_LIMIT_HOUR` / `USAGE_LIMIT_DAY`. |
+| `400 unsupported prompt` | The system prompt the app sent does not match the function's pins. | `npm run sync-edge`, then redeploy the function. |
+| `503 usage metering unavailable` | The function could not read or write `usage_events`. | Apply `0005_usage_tables.sql`. `USAGE_METERING=off` is the escape hatch for a private deployment. |
+
+**4. Are you signed in?** Hosted mode is the proxy, and the proxy requires a Supabase user JWT. In browser local mode there is no token, so the proxy correctly refuses.
 
 </details>
 
