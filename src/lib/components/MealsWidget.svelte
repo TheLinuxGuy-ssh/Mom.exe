@@ -39,8 +39,9 @@
 <section class="card !rounded-2xl p-4 space-y-3">
 	<h2 class="text-[11px] font-black uppercase tracking-[0.22em] text-brown">meals, last 7 days</h2>
 
-	<!-- column key: what each column is, so the grid needs no explaining -->
-	<div class="flex items-end gap-1.5 pl-9">
+	<!-- column key: what each column is, so the grid needs no explaining. Its left padding is the
+	     row label (w-10) plus the row's gap (gap-2), so every column sits over its own cells -->
+	<div class="flex items-end gap-1.5 pl-12">
 		{#each SLOTS as s (s.key)}
 			<div class="flex flex-1 flex-col items-center gap-0.5" title={s.label}>
 				<s.Icon class="h-3.5 w-3.5 text-brown" strokeWidth={2.5} />
@@ -52,7 +53,13 @@
 	<div class="space-y-1.5">
 		{#each days as d (d.date)}
 			<div class="flex items-center gap-2">
-				<span class="w-8 shrink-0 text-[10px] font-black uppercase text-mute">{dayLabel(d.date)}</span>
+				<!-- today is said in the label, not in a tag after the cells: a tag there took its width out
+				     of today's row alone, so today's four cells came out narrower than every other row's
+				     and a meal ticked for today sat under the wrong column -->
+				<span
+					class="w-10 shrink-0 text-[10px] font-black uppercase {d.isToday ? 'text-brown' : 'text-mute'}"
+					title={d.date}>{d.isToday ? 'today' : dayLabel(d.date)}</span
+				>
 				<div class="flex flex-1 gap-1.5">
 					{#each SLOTS as s (s.key)}
 						{#if d.meals?.[s.key] === true}
@@ -73,7 +80,6 @@
 						{/if}
 					{/each}
 				</div>
-				{#if d.isToday}<span class="ml-auto shrink-0 text-[10px] font-black uppercase text-brown">today</span>{/if}
 			</div>
 		{/each}
 	</div>

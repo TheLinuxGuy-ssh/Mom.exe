@@ -24,6 +24,14 @@
 	import { daysAgoLocalDate, localDateInTz } from '$lib/engine/time';
 	import { sketchFor, sketchIsStale } from '$lib/engine/sketch';
 	import { marksFromFollowups } from '$lib/engine/marks';
+	import {
+		inTurn,
+		mealKeyOf,
+		mealsOwedByMarks,
+		recordMealsEaten,
+		type FillMode,
+		type MealKey
+	} from '$lib/engine/meal-marks';
 	import { homeFacts } from '$lib/engine/home-text';
 	import {
 		buildWeeklyNote,
@@ -261,7 +269,10 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 			.listCheckins(session.userId, daysAgoLocalDate(tz, 14))
 			.catch(() => []);
 		plan = await storage.getActivePlan(session.userId, todayStr).catch(() => null);
-		if (plan) await loadMarks(plan.id);
+		if (plan) {
+			await loadMarks(plan.id);
+			await catchUpMeals(plan);
+		}
 		// before the messages are read, which are slower and nothing to do with it: there should be
 		// no frame in which there is neither a plan nor a draft of one
 		settleSketch();
@@ -289,6 +300,50 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		// the same reading the nudge scheduler uses, so what is drawn as marked and what she leaves
 		// alone are never two different answers
 		marks = marksFromFollowups(rows);
+	}
+
+	/**
+	 * Ticks and the catch-up below both read the day's row, add to it and write it back, so they take
+	 * turns: a second tick a moment after the first must read the row the first wrote, not the one
+	 * before it, or the first meal goes back to unknown.
+	 */
+	const mealTurn = inTurn();
+
+	/**
+	 * Records meals as eaten on the day's check-in and puts the saved row on screen. The strip, the
+	 * seven-day grid and "mom read:" all draw from the check-ins, which is why a tick on the plan used
+	 * to leave them saying "?". See `engine/meal-marks.ts` for what a tick does and does not claim.
+	 */
+	async function saveMeals(date: string, keys: readonly MealKey[], mode: FillMode): Promise<void> {
+		if (!session) return;
+		const userId = session.userId;
+		const saved = await mealTurn(() => recordMealsEaten({ storage: getStorage(), userId }, date, keys, mode));
+		if (!saved) return;
+		checkins = [...checkins.filter((c) => c.local_date !== saved.local_date), saved].sort((a, b) =>
+			a.local_date < b.local_date ? -1 : 1
+		);
+		// what she last read about today's meals is out of date, and a meal she has now been told about
+		// is one she must not ask after
+		invalidateNudges();
+	}
+
+	/**
+	 * Meals ticked before a tick recorded its meal, or whose meal did not save, still count. Runs on
+	 * every refresh and writes only when a marked meal is one the day's row knows nothing about, so
+	 * most of the time it reads and does nothing. A meal she has since marked missed stays missed.
+	 */
+	async function catchUpMeals(p: Plan): Promise<void> {
+		if (!profile) return;
+		const owed = mealsOwedByMarks(p.output.blocks, marks, profile.mess);
+		if (owed.length === 0) return;
+		const row = checkins.find((c) => c.local_date === p.local_date);
+		if (owed.every((k) => row?.meals?.[k] != null)) return;
+		try {
+			await saveMeals(p.local_date, owed, 'unknown');
+		} catch (err) {
+			// best effort and silent: nothing was asked of the student, and the next refresh tries again
+			console.error(err);
+		}
 	}
 
 	function applyRemoved(
@@ -611,6 +666,8 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 		if (!session || !plan) return;
 		const ref = `${block.start}-${block.end}`;
 		const previous = marks[ref];
+		// the day this plan is for, taken now: a replan can land while the mark is being saved
+		const day = plan.local_date || today;
 		marks = { ...marks, [ref]: followed };
 		try {
 			await getStorage().saveFollowups(session.userId, plan.id, [
@@ -627,6 +684,20 @@ import CatVisit from '$lib/components/CatVisit.svelte';
 			else rolled[ref] = previous;
 			marks = rolled;
 			toast('could not save that', 'warn');
+			return;
+		}
+
+		// a meal task done is a meal eaten. Skipped says nothing about the meal, so only a yes goes on
+		// to the day's meals, and under the plan's own date: a tab left open past midnight still shows
+		// yesterday's plan, and what she ate with it belongs to yesterday
+		if (followed !== 'yes') return;
+		const meal = mealKeyOf(block, profile?.mess);
+		if (!meal) return;
+		try {
+			await saveMeals(day, [meal], 'overwrite');
+		} catch (err) {
+			console.error(err);
+			toast('marked it, but the meal did not save. check your connection.', 'warn');
 		}
 	}
 
